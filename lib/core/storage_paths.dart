@@ -1,7 +1,5 @@
 import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 /// Platform-appropriate directory resolution and writability checks.
 class StoragePaths {
@@ -25,21 +23,10 @@ class StoragePaths {
     }
   }
 
-  /// Ensures [path] is writable; on Android 11+ requests `MANAGE_EXTERNAL_STORAGE`
-  /// when a user selects a shared folder that rejects direct POSIX writes.
-  static Future<bool> ensureWritableFolder(String path) async {
-    if (await isDirectoryWritable(path)) return true;
-    if (!kIsWeb && Platform.isAndroid) {
-      final status = await Permission.manageExternalStorage.status;
-      if (!status.isGranted) {
-        final requested = await Permission.manageExternalStorage.request();
-        if (requested.isGranted) {
-          return isDirectoryWritable(path);
-        }
-      }
-    }
-    return false;
-  }
+  /// Ensures [path] is writable using app-accessible storage (no broad storage
+  /// permissions such as `MANAGE_EXTERNAL_STORAGE` required for Google Play).
+  static Future<bool> ensureWritableFolder(String path) =>
+      isDirectoryWritable(path);
   static Future<String> defaultDownloadPath() async {
     try {
       if (Platform.isMacOS || Platform.isLinux || Platform.isWindows) {

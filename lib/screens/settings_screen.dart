@@ -124,7 +124,7 @@ class SettingsScreen extends StatelessWidget {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
                                 content: Text(
-                                  'Cannot write to that folder. Grant All Files Access or choose an app-accessible folder.',
+                                  'Android restricts direct writes to that folder. Use the default app folder or an app-accessible folder.',
                                 ),
                               ),
                             );

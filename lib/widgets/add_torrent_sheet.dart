@@ -296,7 +296,7 @@ class _AddTorrentSheetState extends State<AddTorrentSheet>
       if (!writable) {
         setState(
           () => _error =
-              'Cannot write to "$path". Grant All Files Access or use the default folder.',
+              'Android restricts direct writes to "$path". Use the default app folder instead.',
         );
         return;
       }
