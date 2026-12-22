@@ -1,29 +1,40 @@
 import 'package:flutter/material.dart';
+import 'package:libtorrent_flutter/libtorrent_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class AppSettings {
   // Download settings
-  int downloadLimitKBs; // 0 = unlimited
-  int uploadLimitKBs; // 0 = unlimited
-  String savePath;
-  int maxConnections;
-  bool wifiOnly;
+  final int downloadLimitKBs; // 0 = unlimited
+  final int uploadLimitKBs; // 0 = unlimited
+  final String savePath; // empty = platform default
+  final int connectionsLimit; // BtConfig.connectionsLimit (per reader/session)
+  final bool wifiOnly;
+
+  // Protocol & Privacy (backed by libtorrent_flutter BtConfig)
+  final bool forceEncrypt;
+  final bool enableDht;
+  final bool enableUtp;
+  final bool enableUpnp;
 
   // Seeding
-  double seedRatioLimit; // 0 = no limit
-  bool stopSeedOnRatioReached;
+  final double seedRatioLimit; // 0 = no limit
+  final bool stopSeedOnRatioReached;
 
-  // UI
-  ThemeMode themeMode;
-  bool showNotifications;
-  bool confirmOnDelete;
+  // UI & Notifications
+  final ThemeMode themeMode;
+  final bool showNotifications;
+  final bool confirmOnDelete;
 
-  AppSettings({
+  const AppSettings({
     this.downloadLimitKBs = 0,
     this.uploadLimitKBs = 0,
     this.savePath = '',
-    this.maxConnections = 200,
+    this.connectionsLimit = 50,
     this.wifiOnly = false,
+    this.forceEncrypt = false,
+    this.enableDht = true,
+    this.enableUtp = true,
+    this.enableUpnp = true,
     this.seedRatioLimit = 0,
     this.stopSeedOnRatioReached = false,
     this.themeMode = ThemeMode.dark,
@@ -35,8 +46,12 @@ class AppSettings {
     int? downloadLimitKBs,
     int? uploadLimitKBs,
     String? savePath,
-    int? maxConnections,
+    int? connectionsLimit,
     bool? wifiOnly,
+    bool? forceEncrypt,
+    bool? enableDht,
+    bool? enableUtp,
+    bool? enableUpnp,
     double? seedRatioLimit,
     bool? stopSeedOnRatioReached,
     ThemeMode? themeMode,
@@ -47,8 +62,12 @@ class AppSettings {
       downloadLimitKBs: downloadLimitKBs ?? this.downloadLimitKBs,
       uploadLimitKBs: uploadLimitKBs ?? this.uploadLimitKBs,
       savePath: savePath ?? this.savePath,
-      maxConnections: maxConnections ?? this.maxConnections,
+      connectionsLimit: connectionsLimit ?? this.connectionsLimit,
       wifiOnly: wifiOnly ?? this.wifiOnly,
+      forceEncrypt: forceEncrypt ?? this.forceEncrypt,
+      enableDht: enableDht ?? this.enableDht,
+      enableUtp: enableUtp ?? this.enableUtp,
+      enableUpnp: enableUpnp ?? this.enableUpnp,
       seedRatioLimit: seedRatioLimit ?? this.seedRatioLimit,
       stopSeedOnRatioReached:
           stopSeedOnRatioReached ?? this.stopSeedOnRatioReached,
@@ -58,17 +77,45 @@ class AppSettings {
     );
   }
 
+  /// Build a [BtConfig] matching these settings for [LibtorrentFlutter.configureSession].
+  BtConfig toBtConfig() => BtConfig(
+        connectionsLimit: connectionsLimit.clamp(5, 500),
+        forceEncrypt: forceEncrypt,
+        disableDht: !enableDht,
+        disableUtp: !enableUtp,
+        disableUpnp: !enableUpnp,
+        downloadRateLimit: downloadLimitKBs.clamp(0, 1000000),
+        uploadRateLimit: uploadLimitKBs.clamp(0, 1000000),
+      );
+
   static Future<AppSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
+    final rawTheme = prefs.getInt('themeMode');
+    final ThemeMode mode;
+    if (rawTheme != null && rawTheme >= 0 && rawTheme < ThemeMode.values.length) {
+      mode = ThemeMode.values[rawTheme];
+    } else {
+      mode = ThemeMode.dark;
+    }
+
+    // Migrate legacy `maxConnections` key if present.
+    final conn = prefs.getInt('connectionsLimit') ??
+        prefs.getInt('maxConnections') ??
+        50;
+
     return AppSettings(
       downloadLimitKBs: prefs.getInt('downloadLimitKBs') ?? 0,
       uploadLimitKBs: prefs.getInt('uploadLimitKBs') ?? 0,
       savePath: prefs.getString('savePath') ?? '',
-      maxConnections: prefs.getInt('maxConnections') ?? 200,
+      connectionsLimit: conn.clamp(5, 500),
       wifiOnly: prefs.getBool('wifiOnly') ?? false,
+      forceEncrypt: prefs.getBool('forceEncrypt') ?? false,
+      enableDht: prefs.getBool('enableDht') ?? true,
+      enableUtp: prefs.getBool('enableUtp') ?? true,
+      enableUpnp: prefs.getBool('enableUpnp') ?? true,
       seedRatioLimit: prefs.getDouble('seedRatioLimit') ?? 0,
       stopSeedOnRatioReached: prefs.getBool('stopSeedOnRatioReached') ?? false,
-      themeMode: ThemeMode.values[prefs.getInt('themeMode') ?? 0],
+      themeMode: mode,
       showNotifications: prefs.getBool('showNotifications') ?? true,
       confirmOnDelete: prefs.getBool('confirmOnDelete') ?? true,
     );
@@ -79,8 +126,12 @@ class AppSettings {
     await prefs.setInt('downloadLimitKBs', downloadLimitKBs);
     await prefs.setInt('uploadLimitKBs', uploadLimitKBs);
     await prefs.setString('savePath', savePath);
-    await prefs.setInt('maxConnections', maxConnections);
+    await prefs.setInt('connectionsLimit', connectionsLimit);
     await prefs.setBool('wifiOnly', wifiOnly);
+    await prefs.setBool('forceEncrypt', forceEncrypt);
+    await prefs.setBool('enableDht', enableDht);
+    await prefs.setBool('enableUtp', enableUtp);
+    await prefs.setBool('enableUpnp', enableUpnp);
     await prefs.setDouble('seedRatioLimit', seedRatioLimit);
     await prefs.setBool('stopSeedOnRatioReached', stopSeedOnRatioReached);
     await prefs.setInt('themeMode', themeMode.index);

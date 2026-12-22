@@ -4,7 +4,7 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: '>=3.4.3 <4.0.0'
+  sdk: '>=3.5.0 <4.0.0'
 
 dependencies:
   flutter:
@@ -20,11 +20,26 @@ dependencies:
   media_kit: ^1.1.11
   media_kit_video: ^1.2.4
   media_kit_libs_android_video: ^1.3.2
+  media_kit_libs_ios_video: ^1.1.4
+  media_kit_libs_macos_video: ^1.1.4
 
-  # File picker for .torrent files
+  # File picker for .torrent files and download directory selection
   file_picker: ^8.1.2
 
-  # Foreground service - keeps engine alive when app is backgrounded
+  # Platform-appropriate directories for downloads and persisted data
+  path_provider: ^2.1.4
+
+  # Network connectivity checks (Wi-Fi only mode)
+  connectivity_plus: ^6.1.0
+
+  # Incoming magnet: / .torrent deep links and intents
+  app_links: ^6.3.2
+
+  # HTTP client and XML parser for configurable search indexers & RSS/Atom feeds
+  http: ^1.2.2
+  xml: ^6.5.0
+
+  # Foreground service - keeps engine alive when Android app is backgrounded
   flutter_foreground_task: ^8.13.0
 
   # Local notifications - download complete / progress

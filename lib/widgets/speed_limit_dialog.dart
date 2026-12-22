@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../core/constants.dart';
@@ -41,50 +42,55 @@ class _SpeedLimitDialogState extends State<SpeedLimitDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tx = context.tx;
+    final cs = Theme.of(context).colorScheme;
 
     return AlertDialog(
-      backgroundColor: isDark ? AppColors.surface : Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: AppColors.border),
-      ),
       title: Row(
         children: [
-          const Icon(Icons.speed_rounded, color: AppColors.accent, size: 22),
+          Icon(Icons.speed_rounded, color: cs.primary, size: 22),
           const SizedBox(width: 10),
           Text(
             'Speed Limits',
             style: GoogleFonts.inter(
               fontWeight: FontWeight.w700,
-              color: isDark ? AppColors.textPrimary : AppColors.lightTextPrimary,
+              color: tx.textPrimary,
             ),
           ),
         ],
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             'Enter 0 for unlimited speed.',
-            style: GoogleFonts.inter(
-              fontSize: 13,
-              color: AppColors.textSecondary,
-            ),
+            style: GoogleFonts.inter(fontSize: 13, color: tx.textSecondary),
           ),
           const SizedBox(height: 16),
           _SpeedField(
-            label: 'Download Limit (KB/s)',
+            label: 'Download Limit',
             controller: _dlController,
             icon: Icons.arrow_downward_rounded,
-            color: AppColors.download,
+            color: tx.download,
           ),
           const SizedBox(height: 12),
           _SpeedField(
-            label: 'Upload Limit (KB/s)',
+            label: 'Upload Limit',
             controller: _ulController,
             icon: Icons.arrow_upward_rounded,
-            color: AppColors.upload,
+            color: tx.upload,
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              _presetChip('Unlimited', 0, 0),
+              _presetChip('1 MB/s', 1024, 512),
+              _presetChip('5 MB/s', 5120, 1024),
+              _presetChip('10 MB/s', 10240, 2048),
+            ],
           ),
         ],
       ),
@@ -92,20 +98,24 @@ class _SpeedLimitDialogState extends State<SpeedLimitDialog> {
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text('Cancel',
-              style: GoogleFonts.inter(color: AppColors.textSecondary)),
+              style: GoogleFonts.inter(color: tx.textSecondary)),
         ),
         FilledButton(
           onPressed: _apply,
-          style: FilledButton.styleFrom(
-            backgroundColor: AppColors.accent,
-            foregroundColor: Colors.black,
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          ),
           child: Text('Apply',
               style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
         ),
       ],
+    );
+  }
+
+  Widget _presetChip(String label, int dl, int ul) {
+    return ActionChip(
+      label: Text(label),
+      onPressed: () {
+        _dlController.text = '$dl';
+        _ulController.text = '$ul';
+      },
     );
   }
 
@@ -140,16 +150,17 @@ class _SpeedField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tx = context.tx;
     return TextField(
       controller: controller,
       keyboardType: TextInputType.number,
-      style: GoogleFonts.inter(fontSize: 14),
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      style: GoogleFonts.inter(fontSize: 14, color: tx.textPrimary),
       decoration: InputDecoration(
         labelText: label,
         prefixIcon: Icon(icon, color: color, size: 18),
         suffixText: 'KB/s',
-        suffixStyle:
-            GoogleFonts.inter(fontSize: 12, color: AppColors.textSecondary),
+        suffixStyle: GoogleFonts.inter(fontSize: 12, color: tx.textSecondary),
       ),
     );
   }

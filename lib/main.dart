@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:provider/provider.dart';
 import 'app.dart';
 import 'core/foreground_service.dart';
 import 'core/torrent_engine.dart';
 import 'models/app_settings.dart';
+import 'providers/rss_provider.dart';
+import 'providers/search_provider.dart';
 import 'providers/settings_provider.dart';
 import 'providers/torrent_provider.dart';
 
@@ -15,48 +16,28 @@ void main() async {
   // Initialize MediaKit for video playback
   MediaKit.ensureInitialized();
 
-  // Force portrait orientation
-  await SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-    DeviceOrientation.portraitDown,
-  ]);
-
-  // Set system UI style
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.light,
-      navigationBarColor: Color(0xFF161B22),
-      navigationBarIconBrightness: Brightness.light,
-    ),
-  );
-
-  // Load settings first
+  // Load settings once and share with both engine and SettingsProvider
   final settings = await AppSettings.load();
 
-  // Initialize foreground service
+  // Initialize Android foreground service (no-op on iOS/macOS)
   TorrentForegroundService.init();
 
   // Initialize torrent engine
   final engine = TorrentEngine.instance;
   await engine.init(settings);
 
+  final settingsProvider = SettingsProvider(initialSettings: settings);
+  final torrentProvider = TorrentProvider(engine, settingsProvider);
+
   runApp(
     MultiProvider(
       providers: [
-        // Settings provider
-        ChangeNotifierProvider<SettingsProvider>(
-          create: (_) => SettingsProvider()..load(),
-        ),
-        // Engine provider (direct access to engine state)
-        ChangeNotifierProvider<TorrentEngine>.value(
-          value: engine,
-        ),
-        // Torrent provider (business logic, notifications, etc.)
-        ChangeNotifierProxyProvider<TorrentEngine, TorrentProvider>(
-          create: (context) => TorrentProvider(engine),
-          update: (context, engine, previous) =>
-              previous ?? TorrentProvider(engine),
+        ChangeNotifierProvider<SettingsProvider>.value(value: settingsProvider),
+        ChangeNotifierProvider<TorrentEngine>.value(value: engine),
+        ChangeNotifierProvider<TorrentProvider>.value(value: torrentProvider),
+        ChangeNotifierProvider<SearchProvider>(create: (_) => SearchProvider()),
+        ChangeNotifierProvider<RssProvider>(
+          create: (_) => RssProvider(torrentProvider),
         ),
       ],
       child: const TorrentXApp(),

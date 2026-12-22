@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:libtorrent_flutter/libtorrent_flutter.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 import 'package:provider/provider.dart';
 import '../core/constants.dart';
+import '../models/app_settings.dart';
 import '../models/torrent_item.dart';
+import '../providers/settings_provider.dart';
 import '../providers/torrent_provider.dart';
 import '../utils/formatter.dart';
 import '../widgets/progress_bar.dart';
+import 'video_player_screen.dart';
 
 class TorrentDetailScreen extends StatefulWidget {
   final int torrentId;
@@ -22,8 +23,6 @@ class TorrentDetailScreen extends StatefulWidget {
 class _TorrentDetailScreenState extends State<TorrentDetailScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  Player? _player;
-  VideoController? _videoController;
 
   @override
   void initState() {
@@ -33,29 +32,30 @@ class _TorrentDetailScreenState extends State<TorrentDetailScreen>
 
   @override
   void dispose() {
-    _player?.dispose();
     _tabController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tx = context.tx;
     final provider = context.watch<TorrentProvider>();
-    final engine = provider._engine;
-    final info = engine.torrents[widget.torrentId];
+    final settings = context.watch<SettingsProvider>().settings;
+    final info = provider.torrents[widget.torrentId];
 
     if (info == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Torrent Details')),
-        body: const Center(child: Text('Torrent not found')),
+        body: Center(
+          child: Text('Torrent not found',
+              style: GoogleFonts.inter(color: tx.textSecondary)),
+        ),
       );
     }
 
-    final statusColor = info.statusColor;
+    final statusColor = info.statusColorFor(tx);
 
     return Scaffold(
-      backgroundColor: isDark ? AppColors.background : AppColors.lightBackground,
       appBar: AppBar(
         title: Text(
           info.displayName,
@@ -64,29 +64,43 @@ class _TorrentDetailScreenState extends State<TorrentDetailScreen>
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          // Play / Pause button
-          if (info.appStatus == TorrentStatus.paused)
-            IconButton(
-              icon: const Icon(Icons.play_arrow_rounded),
-              color: AppColors.seeding,
-              onPressed: () => provider.resumeTorrent(widget.torrentId),
-              tooltip: 'Resume',
-            )
-          else if (info.appStatus == TorrentStatus.downloading ||
-              info.appStatus == TorrentStatus.seeding)
-            IconButton(
-              icon: const Icon(Icons.pause_rounded),
-              color: AppColors.paused,
-              onPressed: () => provider.pauseTorrent(widget.torrentId),
-              tooltip: 'Pause',
+          IconButton(
+            icon: Icon(
+              info.isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
             ),
+            color: info.isPaused ? tx.seeding : tx.paused,
+            tooltip: info.isPaused ? 'Resume' : 'Pause',
+            onPressed: () {
+              info.isPaused
+                  ? provider.resumeTorrent(widget.torrentId)
+                  : provider.pauseTorrent(widget.torrentId);
+            },
+          ),
+          PopupMenuButton<String>(
+            onSelected: (action) {
+              if (action == 'recheck') {
+                provider.recheckTorrent(widget.torrentId);
+              } else if (action == 'remove') {
+                _confirmRemove(context, provider, info, settings.confirmOnDelete);
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: 'recheck',
+                child: Text('Recheck Integrity'),
+              ),
+              PopupMenuItem(
+                value: 'remove',
+                child: Text('Remove', style: TextStyle(color: tx.error)),
+              ),
+            ],
+          ),
         ],
         bottom: TabBar(
           controller: _tabController,
           labelStyle:
               GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
-          unselectedLabelStyle:
-              GoogleFonts.inter(fontSize: 13),
+          unselectedLabelStyle: GoogleFonts.inter(fontSize: 13),
           tabs: const [
             Tab(text: 'Info'),
             Tab(text: 'Files'),
@@ -97,19 +111,15 @@ class _TorrentDetailScreenState extends State<TorrentDetailScreen>
       ),
       body: Column(
         children: [
-          // ── Progress Hero ────────────────────────────────────────────
           _ProgressHero(info: info, statusColor: statusColor),
-
-          // ── Tab Views ────────────────────────────────────────────────
           Expanded(
             child: TabBarView(
               controller: _tabController,
               children: [
                 _InfoTab(info: info),
-                _FilesTab(
-                    torrentId: widget.torrentId, provider: provider),
-                _PeersTab(info: info),
-                _TrackersTab(info: info),
+                _FilesTab(torrentId: widget.torrentId, provider: provider),
+                _PeersTab(info: info, settings: settings, provider: provider),
+                _TrackersTab(info: info, settings: settings),
               ],
             ),
           ),
@@ -117,9 +127,58 @@ class _TorrentDetailScreenState extends State<TorrentDetailScreen>
       ),
     );
   }
-}
 
-// ── Progress Hero Section ─────────────────────────────────────────────────────
+  void _confirmRemove(
+    BuildContext context,
+    TorrentProvider provider,
+    TorrentInfo info,
+    bool confirm,
+  ) {
+    if (!confirm) {
+      provider.removeTorrent(widget.torrentId, deleteFiles: false);
+      Navigator.of(context).pop();
+      return;
+    }
+    final tx = context.tx;
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text('Remove Torrent',
+            style: GoogleFonts.inter(
+                fontWeight: FontWeight.w700, color: tx.textPrimary)),
+        content: Text(
+          'How would you like to remove "${info.displayName}"?',
+          style: GoogleFonts.inter(fontSize: 14, color: tx.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('Cancel',
+                style: GoogleFonts.inter(color: tx.textSecondary)),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+              provider.removeTorrent(widget.torrentId, deleteFiles: false);
+              Navigator.of(context).pop();
+            },
+            child: Text('Remove Only',
+                style: GoogleFonts.inter(color: tx.paused)),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(context);
+              provider.removeTorrent(widget.torrentId, deleteFiles: true);
+              Navigator.of(context).pop();
+            },
+            style: FilledButton.styleFrom(backgroundColor: tx.error),
+            child: const Text('Remove & Delete'),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class _ProgressHero extends StatelessWidget {
   final TorrentInfo info;
@@ -129,22 +188,20 @@ class _ProgressHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tx = context.tx;
     return Container(
       margin: const EdgeInsets.all(16),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.surface : Colors.white,
+        color: tx.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: tx.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Progress ring + stats
           Row(
             children: [
-              // Circular progress
               SizedBox(
                 width: 80,
                 height: 80,
@@ -153,7 +210,7 @@ class _ProgressHero extends StatelessWidget {
                   children: [
                     CircularProgressIndicator(
                       value: info.progress.clamp(0.0, 1.0),
-                      backgroundColor: statusColor.withOpacity(0.15),
+                      backgroundColor: statusColor.withValues(alpha: 0.16),
                       valueColor: AlwaysStoppedAnimation<Color>(statusColor),
                       strokeWidth: 7,
                       strokeCap: StrokeCap.round,
@@ -164,13 +221,13 @@ class _ProgressHero extends StatelessWidget {
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
                         color: statusColor,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],
                 ),
               ),
               const SizedBox(width: 16),
-              // Stats
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -179,42 +236,38 @@ class _ProgressHero extends StatelessWidget {
                         '${info.formattedDownloaded} / ${info.formattedSize}'),
                     _StatRow('Status', info.statusLabel),
                     _StatRow('ETA', info.etaString),
-                    _StatRow('Seeds', '${info.numSeeds}  Peers: ${info.numPeers}'),
+                    _StatRow(
+                        'Seeds / Peers', '${info.numSeeds} / ${info.numPeers}'),
                   ],
                 ),
               ),
             ],
           ),
-
           const SizedBox(height: 14),
-
-          // Linear progress bar
           TorrentProgressBar(
             progress: info.progress,
             color: statusColor,
             height: 6,
+            animated: false,
           ),
-
           const SizedBox(height: 12),
-
-          // Speed row
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               _SpeedBadge(
                 icon: Icons.arrow_downward_rounded,
                 value: info.formattedDownloadRate,
-                color: AppColors.download,
+                color: tx.download,
               ),
               _SpeedBadge(
                 icon: Icons.arrow_upward_rounded,
                 value: info.formattedUploadRate,
-                color: AppColors.upload,
+                color: tx.upload,
               ),
               _SpeedBadge(
                 icon: Icons.balance_rounded,
-                value: 'Ratio: ${info.ratio}',
-                color: AppColors.seeding,
+                value: 'Ratio ${info.ratio}',
+                color: tx.seeding,
               ),
             ],
           ),
@@ -231,24 +284,20 @@ class _StatRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tx = context.tx;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
         children: [
-          Text(
-            '$label: ',
-            style: GoogleFonts.inter(
-              fontSize: 12,
-              color: AppColors.textSecondary,
-            ),
-          ),
+          Text('$label: ',
+              style: GoogleFonts.inter(fontSize: 12, color: tx.textSecondary)),
           Expanded(
             child: Text(
               value,
               style: GoogleFonts.inter(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
+                color: tx.textPrimary,
               ),
               overflow: TextOverflow.ellipsis,
             ),
@@ -279,6 +328,7 @@ class _SpeedBadge extends StatelessWidget {
             fontSize: 12,
             fontWeight: FontWeight.w600,
             color: color,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
       ],
@@ -298,11 +348,15 @@ class _InfoTab extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       children: [
         _InfoCard(title: 'Torrent Details', items: [
-          _InfoItem('Name', info.name.isEmpty ? 'Loading…' : info.name),
+          _InfoItem('Name', info.displayName),
           _InfoItem('Size', info.formattedSize),
           _InfoItem('Downloaded', info.formattedDownloaded),
+          _InfoItem('Uploaded', info.formattedUploaded),
           _InfoItem('Progress', info.formattedProgress),
           _InfoItem('Status', info.statusLabel),
+          _InfoItem('Queue Position', '${info.queuePosition}'),
+          _InfoItem('Save Path', info.savePath.isEmpty ? '-' : info.savePath),
+          if (info.errorMsg.isNotEmpty) _InfoItem('Error', info.errorMsg),
         ]),
         const SizedBox(height: 12),
         _InfoCard(title: 'Transfer', items: [
@@ -321,16 +375,23 @@ class _InfoTab extends StatelessWidget {
 class _InfoCard extends StatelessWidget {
   final String title;
   final List<_InfoItem> items;
-  const _InfoCard({required this.title, required this.items});
+  final String? footerNote;
+
+  const _InfoCard({
+    required this.title,
+    required this.items,
+    this.footerNote,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tx = context.tx;
+    final cs = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? AppColors.surface : Colors.white,
+        color: tx.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: tx.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -342,13 +403,27 @@ class _InfoCard extends StatelessWidget {
               style: GoogleFonts.inter(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: AppColors.accent,
-                letterSpacing: 0.5,
+                color: cs.primary,
+                letterSpacing: 0.4,
               ),
             ),
           ),
-          const Divider(color: AppColors.border, height: 1),
+          Divider(color: tx.border, height: 1),
           ...items.map((item) => item.build(context)),
+          if (footerNote != null) ...[
+            Divider(color: tx.border, height: 1),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                footerNote!,
+                style: GoogleFonts.inter(
+                  fontSize: 11,
+                  color: tx.textMuted,
+                  height: 1.4,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -361,28 +436,26 @@ class _InfoItem {
   const _InfoItem(this.label, this.value);
 
   Widget build(BuildContext context) {
+    final tx = context.tx;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 120,
+            width: 130,
             child: Text(
               label,
-              style: GoogleFonts.inter(
-                fontSize: 13,
-                color: AppColors.textSecondary,
-              ),
+              style: GoogleFonts.inter(fontSize: 13, color: tx.textSecondary),
             ),
           ),
           Expanded(
-            child: Text(
+            child: SelectableText(
               value,
               style: GoogleFonts.inter(
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
-                color: AppColors.textPrimary,
+                color: tx.textPrimary,
               ),
             ),
           ),
@@ -404,119 +477,117 @@ class _FilesTab extends StatefulWidget {
 }
 
 class _FilesTabState extends State<_FilesTab> {
-  Player? _player;
-  VideoController? _videoController;
-  bool _isStreaming = false;
-
-  @override
-  void dispose() {
-    _player?.dispose();
-    super.dispose();
-  }
+  final Map<int, int> _priorities = {};
 
   @override
   Widget build(BuildContext context) {
-    final info = widget.provider._engine.torrents[widget.torrentId];
+    final tx = context.tx;
+    final cs = Theme.of(context).colorScheme;
+    final info = widget.provider.torrents[widget.torrentId];
+
     if (info == null || !info.hasMetadata) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const CircularProgressIndicator(color: AppColors.accent),
+            CircularProgressIndicator(color: cs.primary),
             const SizedBox(height: 12),
-            Text(
-              'Fetching metadata…',
-              style: GoogleFonts.inter(color: AppColors.textSecondary),
-            ),
+            Text('Fetching metadata…',
+                style: GoogleFonts.inter(color: tx.textSecondary)),
           ],
         ),
       );
     }
 
     final files = widget.provider.getFiles(widget.torrentId);
-
     if (files.isEmpty) {
       return Center(
-        child: Text(
-          'No files available',
-          style: GoogleFonts.inter(color: AppColors.textSecondary),
-        ),
+        child: Text('No files available',
+            style: GoogleFonts.inter(color: tx.textSecondary)),
       );
     }
 
-    return Column(
-      children: [
-        // Video player (shown when streaming)
-        if (_isStreaming && _videoController != null)
-          AspectRatio(
-            aspectRatio: 16 / 9,
-            child: Video(controller: _videoController!),
-          ),
+    // Initialize default priorities (4 = normal) for any newly seen index
+    for (final f in files) {
+      _priorities.putIfAbsent(f.index, () => 4);
+    }
 
-        Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.all(12),
-            itemCount: files.length,
-            separatorBuilder: (_, __) =>
-                const Divider(color: AppColors.border, height: 1),
-            itemBuilder: (context, index) {
-              final file = files[index];
-              return _FileListItem(
-                file: file,
-                onStream: file.isStreamable
-                    ? () => _startStream(file.index)
-                    : null,
-              );
-            },
-          ),
-        ),
-      ],
+    return ListView.separated(
+      padding: const EdgeInsets.all(12),
+      itemCount: files.length,
+      separatorBuilder: (_, __) => Divider(color: tx.border, height: 1),
+      itemBuilder: (context, index) {
+        final file = files[index];
+        final enabled = (_priorities[file.index] ?? 4) > 0;
+        return _FileListItem(
+          file: file,
+          enabled: enabled,
+          onToggleEnabled: (value) {
+            setState(() {
+              _priorities[file.index] = value ? 4 : 0;
+            });
+            final list = files
+                .map((f) => _priorities[f.index] ?? 4)
+                .toList(growable: false);
+            widget.provider.setFilePriorities(widget.torrentId, list);
+          },
+          onStream: file.isStreamable
+              ? () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => VideoPlayerScreen(
+                        torrentId: widget.torrentId,
+                        fileIndex: file.index,
+                        title: file.name.split('/').last,
+                      ),
+                    ),
+                  )
+              : null,
+        );
+      },
     );
-  }
-
-  Future<void> _startStream(int fileIndex) async {
-    final streamInfo = widget.provider.startStream(
-      widget.torrentId,
-      fileIndex: fileIndex,
-    );
-    if (streamInfo == null) return;
-
-    _player = Player();
-    _videoController = VideoController(_player!);
-    await _player!.open(Media(streamInfo.url));
-
-    setState(() => _isStreaming = true);
   }
 }
 
 class _FileListItem extends StatelessWidget {
   final FileInfo file;
+  final bool enabled;
+  final ValueChanged<bool> onToggleEnabled;
   final VoidCallback? onStream;
 
-  const _FileListItem({required this.file, this.onStream});
+  const _FileListItem({
+    required this.file,
+    required this.enabled,
+    required this.onToggleEnabled,
+    this.onStream,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tx = context.tx;
+    final cs = Theme.of(context).colorScheme;
     final ext = file.name.contains('.')
         ? file.name.split('.').last.toLowerCase()
         : '';
-    final icon = _fileIcon(ext);
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
       child: Row(
         children: [
+          Checkbox(
+            value: enabled,
+            onChanged: (v) => onToggleEnabled(v ?? true),
+            visualDensity: VisualDensity.compact,
+          ),
           Container(
-            width: 40,
-            height: 40,
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
-              color: AppColors.accent.withOpacity(0.1),
+              color: cs.primary.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(icon, color: AppColors.accent, size: 20),
+            child: Icon(_fileIcon(ext), color: cs.primary, size: 20),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -526,20 +597,17 @@ class _FileListItem extends StatelessWidget {
                   style: GoogleFonts.inter(
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
-                    color: isDark
-                        ? AppColors.textPrimary
-                        : AppColors.lightTextPrimary,
+                    color: enabled ? tx.textPrimary : tx.textMuted,
+                    decoration: enabled ? null : TextDecoration.lineThrough,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  Formatter.formatBytes(file.size),
-                  style: GoogleFonts.inter(
-                    fontSize: 11,
-                    color: AppColors.textSecondary,
-                  ),
+                  '${Formatter.formatBytes(file.size)}${enabled ? '' : ' • Skipped'}',
+                  style:
+                      GoogleFonts.inter(fontSize: 11, color: tx.textSecondary),
                 ),
               ],
             ),
@@ -547,7 +615,7 @@ class _FileListItem extends StatelessWidget {
           if (onStream != null)
             IconButton(
               icon: const Icon(Icons.play_circle_outline_rounded),
-              color: AppColors.accent,
+              color: cs.primary,
               onPressed: onStream,
               tooltip: 'Stream',
             ),
@@ -591,37 +659,56 @@ class _FileListItem extends StatelessWidget {
 
 class _PeersTab extends StatelessWidget {
   final TorrentInfo info;
-  const _PeersTab({required this.info});
+  final AppSettings settings;
+  final TorrentProvider provider;
+
+  const _PeersTab({
+    required this.info,
+    required this.settings,
+    required this.provider,
+  });
 
   @override
   Widget build(BuildContext context) {
-    if (info.numPeers == 0) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.people_outline_rounded,
-                size: 48, color: AppColors.textSecondary),
-            const SizedBox(height: 12),
-            Text(
-              'No peers connected',
-              style: GoogleFonts.inter(color: AppColors.textSecondary),
+    final activeStreams = provider.streams.values
+        .where((s) => s.torrentId == info.id)
+        .toList();
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _InfoCard(
+          title: 'Peer Summary',
+          items: [
+            _InfoItem('Connected Peers', '${info.numPeers}'),
+            _InfoItem('Connected Seeds', '${info.numSeeds}'),
+            _InfoItem('Leechers (est.)',
+                '${(info.numPeers - info.numSeeds).clamp(0, info.numPeers)}'),
+            _InfoItem('Download Rate', info.formattedDownloadRate),
+            _InfoItem('Upload Rate', info.formattedUploadRate),
+            _InfoItem('Connections Limit', '${settings.connectionsLimit}'),
+            _InfoItem(
+              'Encryption',
+              settings.forceEncrypt ? 'Forced (MSE/PE)' : 'Preferred / Enabled',
             ),
           ],
+          footerNote:
+              'Per-peer IP and client tables are not exposed by libtorrent_flutter 2.0.0. Showing live aggregate session stats.',
         ),
-      );
-    }
-
-    return Center(
-      child: Text(
-        '${info.numPeers} peers connected\n${info.numSeeds} seeds',
-        style: GoogleFonts.inter(
-          fontSize: 16,
-          color: AppColors.textPrimary,
-          height: 1.8,
-        ),
-        textAlign: TextAlign.center,
-      ),
+        if (activeStreams.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _InfoCard(
+            title: 'Active Streams',
+            items: [
+              for (final s in activeStreams)
+                _InfoItem(
+                  'Stream #${s.id}',
+                  '${s.activePeers} peers • ${Formatter.formatSpeed(s.downloadRate)} • ${(s.bufferPct * 100).round()}% buffer',
+                ),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }
@@ -630,28 +717,30 @@ class _PeersTab extends StatelessWidget {
 
 class _TrackersTab extends StatelessWidget {
   final TorrentInfo info;
-  const _TrackersTab({required this.info});
+  final AppSettings settings;
+
+  const _TrackersTab({required this.info, required this.settings});
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.radar_rounded,
-              size: 48, color: AppColors.textSecondary),
-          const SizedBox(height: 12),
-          Text(
-            'Tracker info\n${info.numSeeds} seeds  •  ${info.numPeers} peers',
-            style: GoogleFonts.inter(
-              fontSize: 14,
-              color: AppColors.textSecondary,
-              height: 1.8,
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _InfoCard(
+          title: 'Discovery & Transport',
+          items: [
+            const _InfoItem('Auto Public Trackers', 'Enabled on init'),
+            _InfoItem('DHT Discovery', settings.enableDht ? 'Enabled' : 'Disabled'),
+            _InfoItem('uTP Transport', settings.enableUtp ? 'Enabled' : 'Disabled'),
+            _InfoItem('UPnP / NAT-PMP', settings.enableUpnp ? 'Enabled' : 'Disabled'),
+            _InfoItem('Has Metadata', info.hasMetadata ? 'Yes' : 'Fetching…'),
+            _InfoItem('Seeds / Peers Found', '${info.numSeeds} / ${info.numPeers}'),
+            if (info.errorMsg.isNotEmpty) _InfoItem('Last Error', info.errorMsg),
+          ],
+          footerNote:
+              'Individual tracker URLs and scrape statuses are not exposed by libtorrent_flutter 2.0.0.',
+        ),
+      ],
     );
   }
 }

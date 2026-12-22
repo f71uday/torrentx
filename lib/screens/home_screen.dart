@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
 import '../core/constants.dart';
-import 'torrents_screen.dart';
+import '../providers/torrent_provider.dart';
+import 'rss_screen.dart';
+import 'search_screen.dart';
 import 'settings_screen.dart';
+import 'torrents_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -13,17 +17,91 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _currentIndex = 0;
+  int _lastSeenErrorSeq = 0;
 
-  final List<Widget> _screens = const [
+  static const List<Widget> _screens = [
     TorrentsScreen(),
-    _SearchScreen(),
-    _RssScreen(),
+    SearchScreen(),
+    RssScreen(),
     SettingsScreen(),
   ];
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tx = context.tx;
+    final cs = Theme.of(context).colorScheme;
+    final isWide = MediaQuery.sizeOf(context).width >= 760;
+
+    // Surface engine errors cleanly via SnackBar without rebuild loops
+    final torrentProvider = context.watch<TorrentProvider>();
+    if (torrentProvider.errorSeq > _lastSeenErrorSeq &&
+        torrentProvider.errorMessage.isNotEmpty) {
+      _lastSeenErrorSeq = torrentProvider.errorSeq;
+      final msg = torrentProvider.errorMessage;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg, maxLines: 3, overflow: TextOverflow.ellipsis),
+            action: SnackBarAction(
+              label: 'Dismiss',
+              textColor: cs.primary,
+              onPressed: () {
+                context.read<TorrentProvider>().clearError();
+              },
+            ),
+          ),
+        );
+      });
+    }
+
+    if (isWide) {
+      return Scaffold(
+        body: Row(
+          children: [
+            NavigationRail(
+              selectedIndex: _currentIndex,
+              onDestinationSelected: (i) => setState(() => _currentIndex = i),
+              labelType: NavigationRailLabelType.all,
+              leading: Padding(
+                padding: const EdgeInsets.only(top: 16, bottom: 20),
+                child: Icon(
+                  Icons.bolt_rounded,
+                  color: cs.primary,
+                  size: 28,
+                ),
+              ),
+              destinations: const [
+                NavigationRailDestination(
+                  icon: Icon(Icons.download_outlined),
+                  selectedIcon: Icon(Icons.download_rounded),
+                  label: Text(AppStrings.torrents),
+                ),
+                NavigationRailDestination(
+                  icon: Icon(Icons.search_outlined),
+                  selectedIcon: Icon(Icons.search_rounded),
+                  label: Text(AppStrings.search),
+                ),
+                NavigationRailDestination(
+                  icon: Icon(Icons.rss_feed_outlined),
+                  selectedIcon: Icon(Icons.rss_feed_rounded),
+                  label: Text(AppStrings.rss),
+                ),
+                NavigationRailDestination(
+                  icon: Icon(Icons.settings_outlined),
+                  selectedIcon: Icon(Icons.settings_rounded),
+                  label: Text(AppStrings.settings),
+                ),
+              ],
+            ),
+            VerticalDivider(width: 1, color: tx.border),
+            Expanded(
+              child: IndexedStack(index: _currentIndex, children: _screens),
+            ),
+          ],
+        ),
+      );
+    }
 
     return Scaffold(
       body: IndexedStack(
@@ -32,14 +110,12 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
-          color: isDark ? AppColors.surface : Colors.white,
-          border: const Border(
-            top: BorderSide(color: AppColors.border, width: 1),
-          ),
+          color: tx.surface,
+          border: Border(top: BorderSide(color: tx.border, width: 1)),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.2),
-              blurRadius: 12,
+              color: Colors.black.withValues(alpha: 0.14),
+              blurRadius: 10,
               offset: const Offset(0, -2),
             ),
           ],
@@ -104,8 +180,10 @@ class _NavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tx = context.tx;
+    final cs = Theme.of(context).colorScheme;
     final isSelected = index == currentIndex;
-    final color = isSelected ? AppColors.accent : AppColors.textSecondary;
+    final color = isSelected ? cs.primary : tx.textSecondary;
 
     return GestureDetector(
       onTap: onTap,
@@ -115,7 +193,7 @@ class _NavItem extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         decoration: BoxDecoration(
           color: isSelected
-              ? AppColors.accent.withOpacity(0.1)
+              ? cs.primary.withValues(alpha: 0.12)
               : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
         ),
@@ -123,7 +201,7 @@ class _NavItem extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             AnimatedScale(
-              scale: isSelected ? 1.1 : 1.0,
+              scale: isSelected ? 1.08 : 1.0,
               duration: const Duration(milliseconds: 200),
               child: Icon(icon, size: 24, color: color),
             ),
@@ -132,132 +210,9 @@ class _NavItem extends StatelessWidget {
               label,
               style: GoogleFonts.inter(
                 fontSize: 11,
-                fontWeight:
-                    isSelected ? FontWeight.w600 : FontWeight.w400,
+                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
                 color: color,
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ── Placeholder Screens ───────────────────────────────────────────────────────
-
-class _SearchScreen extends StatelessWidget {
-  const _SearchScreen();
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        title: Text(
-          'Search',
-          style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 20),
-        ),
-      ),
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 80,
-              height: 80,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: AppColors.accent.withOpacity(0.1),
-              ),
-              child: const Icon(
-                Icons.search_rounded,
-                size: 40,
-                color: AppColors.accent,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Torrent Search',
-              style: GoogleFonts.inter(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Search across public torrent indexes\n(Coming soon)',
-              style: GoogleFonts.inter(
-                fontSize: 14,
-                color: AppColors.textSecondary,
-                height: 1.5,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _RssScreen extends StatelessWidget {
-  const _RssScreen();
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        title: Text(
-          'RSS Feeds',
-          style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 20),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.add_rounded),
-            color: AppColors.accent,
-            onPressed: () {},
-            tooltip: 'Add RSS Feed',
-          ),
-        ],
-      ),
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 80,
-              height: 80,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: AppColors.accent.withOpacity(0.1),
-              ),
-              child: const Icon(
-                Icons.rss_feed_rounded,
-                size: 40,
-                color: AppColors.accent,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'RSS Auto-Download',
-              style: GoogleFonts.inter(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Subscribe to RSS feeds for automatic\ntorrent downloading (Coming soon)',
-              style: GoogleFonts.inter(
-                fontSize: 14,
-                color: AppColors.textSecondary,
-                height: 1.5,
-              ),
-              textAlign: TextAlign.center,
             ),
           ],
         ),

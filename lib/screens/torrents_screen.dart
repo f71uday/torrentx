@@ -4,12 +4,12 @@ import 'package:libtorrent_flutter/libtorrent_flutter.dart';
 import 'package:provider/provider.dart';
 import '../core/constants.dart';
 import '../models/torrent_item.dart';
-import '../providers/torrent_provider.dart';
 import '../providers/settings_provider.dart';
-import '../utils/formatter.dart';
+import '../providers/torrent_provider.dart';
 import '../widgets/add_torrent_sheet.dart';
 import '../widgets/speed_indicator.dart';
 import '../widgets/speed_limit_dialog.dart';
+import '../widgets/torrent_card.dart';
 import 'torrent_detail_screen.dart';
 
 class TorrentsScreen extends StatefulWidget {
@@ -20,63 +20,148 @@ class TorrentsScreen extends StatefulWidget {
 }
 
 class _TorrentsScreenState extends State<TorrentsScreen> {
-  int? _selectedId;
+  TorrentFilter _filter = TorrentFilter.all;
+  TorrentSort _sort = TorrentSort.name;
+  bool _sortAscending = true;
+  bool _showSearch = false;
+  final TextEditingController _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tx = context.tx;
+    final cs = Theme.of(context).colorScheme;
 
     return Consumer2<TorrentProvider, SettingsProvider>(
       builder: (context, provider, settingsProvider, _) {
-        final engine = provider._engine;
-        final torrents = engine.torrentList;
+        final allTorrents = provider.torrents;
+        final filtered = filterAndSortTorrents(
+          allTorrents,
+          filter: _filter,
+          sort: _sort,
+          ascending: _sortAscending,
+          query: _searchController.text,
+        );
 
         return Scaffold(
-          backgroundColor:
-              isDark ? AppColors.background : AppColors.lightBackground,
           appBar: AppBar(
-            title: Text(
-              'TorrentX',
-              style: GoogleFonts.inter(
-                fontWeight: FontWeight.w800,
-                fontSize: 22,
-                color: AppColors.accent,
-                letterSpacing: -0.5,
-              ),
-            ),
+            title: _showSearch
+                ? TextField(
+                    controller: _searchController,
+                    autofocus: true,
+                    style: GoogleFonts.inter(
+                        fontSize: 15, color: tx.textPrimary),
+                    decoration: InputDecoration(
+                      hintText: 'Filter torrents…',
+                      isDense: true,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
+                      suffixIcon: IconButton(
+                        icon: Icon(Icons.close_rounded,
+                            size: 18, color: tx.textSecondary),
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _showSearch = false);
+                        },
+                      ),
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  )
+                : Text(
+                    AppStrings.appName,
+                    style: GoogleFonts.inter(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 22,
+                      color: cs.primary,
+                      letterSpacing: -0.5,
+                    ),
+                  ),
             actions: [
-              // Global speed indicator in app bar
-              if (torrents.isNotEmpty) ...[
+              if (!_showSearch && allTorrents.isNotEmpty) ...[
                 Padding(
                   padding: const EdgeInsets.only(right: 4),
                   child: Center(
                     child: SpeedIndicator(
-                      downloadRate: engine.totalDownloadRate,
-                      uploadRate: engine.totalUploadRate,
+                      downloadRate: provider.totalDownloadRate,
+                      uploadRate: provider.totalUploadRate,
                     ),
                   ),
                 ),
+                IconButton(
+                  onPressed: () => setState(() => _showSearch = true),
+                  icon: const Icon(Icons.search_rounded),
+                  tooltip: 'Filter list',
+                  color: tx.textSecondary,
+                ),
               ],
-              // Speed limit button
               IconButton(
                 onPressed: () => SpeedLimitDialog.show(context),
                 icon: const Icon(Icons.speed_rounded),
                 tooltip: 'Speed Limits',
-                color: AppColors.textSecondary,
+                color: tx.textSecondary,
               ),
-              // Filter / sort (future)
               PopupMenuButton<String>(
-                icon: const Icon(Icons.more_vert_rounded,
-                    color: AppColors.textSecondary),
-                color: isDark ? AppColors.surface : Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: AppColors.border),
-                ),
+                icon: Icon(Icons.sort_rounded, color: tx.textSecondary),
+                tooltip: 'Sort',
                 itemBuilder: (_) => [
-                  _menuItem('Pause All', Icons.pause_rounded),
-                  _menuItem('Resume All', Icons.play_arrow_rounded),
-                  _menuItem('Remove All Completed', Icons.cleaning_services_rounded),
+                  for (final s in TorrentSort.values)
+                    PopupMenuItem(
+                      value: s.name,
+                      child: Row(
+                        children: [
+                          Icon(
+                            _sort == s
+                                ? (_sortAscending
+                                    ? Icons.arrow_upward_rounded
+                                    : Icons.arrow_downward_rounded)
+                                : Icons.circle_outlined,
+                            size: 16,
+                            color: _sort == s ? cs.primary : tx.textSecondary,
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            s.label,
+                            style: GoogleFonts.inter(
+                              fontSize: 13,
+                              fontWeight: _sort == s
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: tx.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                onSelected: (val) {
+                  final next = TorrentSort.values.firstWhere(
+                    (s) => s.name == val,
+                    orElse: () => TorrentSort.name,
+                  );
+                  setState(() {
+                    if (_sort == next) {
+                      _sortAscending = !_sortAscending;
+                    } else {
+                      _sort = next;
+                      _sortAscending = next == TorrentSort.name;
+                    }
+                  });
+                },
+              ),
+              PopupMenuButton<String>(
+                icon: Icon(Icons.more_vert_rounded, color: tx.textSecondary),
+                itemBuilder: (_) => [
+                  _menuItem(context, 'Pause All', Icons.pause_rounded),
+                  _menuItem(context, 'Resume All', Icons.play_arrow_rounded),
+                  _menuItem(context, 'Remove All Completed',
+                      Icons.cleaning_services_rounded),
                 ],
                 onSelected: (val) => _handleMenuAction(val, provider),
               ),
@@ -84,40 +169,104 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
           ),
           body: Column(
             children: [
-              // ── Stats Header Bar ─────────────────────────────────────
-              if (torrents.isNotEmpty)
-                _StatsBar(engine: engine),
-
-              // ── Torrent List ─────────────────────────────────────────
-              Expanded(
-                child: torrents.isEmpty
-                    ? _EmptyState(onAdd: () => AddTorrentSheet.show(context))
-                    : ListView.builder(
-                        padding:
-                            const EdgeInsets.only(top: 8, bottom: 100),
-                        itemCount: torrents.length,
-                        itemBuilder: (context, index) {
-                          final info = torrents[index];
-                          final id = info.hashCode; // Use torrent ID properly
-
-                          // Find actual key
-                          final actualId = engine.torrents.entries
-                              .firstWhere(
-                                (e) => e.value == info,
-                                orElse: () => MapEntry(index, info),
-                              )
-                              .key;
-
-                          return _TorrentListItem(
-                            torrentId: actualId,
-                            info: info,
-                            isSelected: _selectedId == actualId,
-                            onTap: () => _openDetail(context, actualId, info),
-                            onLongPress: () => _showContextMenu(
-                                context, actualId, info, provider),
-                          );
-                        },
+              // Wi-Fi only restriction banner
+              if (provider.wifiRestricted)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: tx.checking.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                        color: tx.checking.withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.wifi_off_rounded,
+                          size: 16, color: tx.checking),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Paused — Wi-Fi Only mode is enabled and Wi-Fi is disconnected.',
+                          style: GoogleFonts.inter(
+                            fontSize: 12,
+                            color: tx.textPrimary,
+                          ),
+                        ),
                       ),
+                    ],
+                  ),
+                ),
+
+              // Stats bar
+              if (allTorrents.isNotEmpty) _StatsBar(provider: provider),
+
+              // Filter chips
+              if (allTorrents.isNotEmpty)
+                SizedBox(
+                  height: 44,
+                  child: ListView.separated(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: TorrentFilter.values.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (_, i) {
+                      final f = TorrentFilter.values[i];
+                      final selected = _filter == f;
+                      return ChoiceChip(
+                        label: Text(f.label),
+                        selected: selected,
+                        onSelected: (_) => setState(() => _filter = f),
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                      );
+                    },
+                  ),
+                ),
+
+              // Torrent list
+              Expanded(
+                child: allTorrents.isEmpty
+                    ? _EmptyState(onAdd: () => AddTorrentSheet.show(context))
+                    : filtered.isEmpty
+                        ? Center(
+                            child: Text(
+                              'No torrents match the current filter.',
+                              style: GoogleFonts.inter(
+                                fontSize: 14,
+                                color: tx.textSecondary,
+                              ),
+                            ),
+                          )
+                        : ListView.builder(
+                            padding: const EdgeInsets.only(top: 6, bottom: 100),
+                            itemCount: filtered.length,
+                            itemBuilder: (context, index) {
+                              final entry = filtered[index];
+                              return TorrentCard(
+                                torrentId: entry.key,
+                                info: entry.value,
+                                onTap: () => _openDetail(context, entry.key),
+                                onLongPress: () => _showContextMenu(
+                                  context,
+                                  entry.key,
+                                  entry.value,
+                                  provider,
+                                  settingsProvider.settings.confirmOnDelete,
+                                ),
+                                onTogglePause: () {
+                                  if (entry.value.isPaused) {
+                                    provider.resumeTorrent(entry.key);
+                                  } else {
+                                    provider.pauseTorrent(entry.key);
+                                  }
+                                },
+                              );
+                            },
+                          ),
               ),
             ],
           ),
@@ -125,55 +274,42 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
             onPressed: () => AddTorrentSheet.show(context),
             icon: const Icon(Icons.add_rounded),
             label: Text(
-              'Add Torrent',
+              AppStrings.addTorrent,
               style: GoogleFonts.inter(fontWeight: FontWeight.w600),
             ),
-            backgroundColor: AppColors.accent,
-            foregroundColor: Colors.black,
           ),
         );
       },
     );
   }
 
-  PopupMenuItem<String> _menuItem(String label, IconData icon) {
+  PopupMenuItem<String> _menuItem(
+      BuildContext context, String label, IconData icon) {
+    final tx = context.tx;
     return PopupMenuItem(
       value: label,
       child: Row(
         children: [
-          Icon(icon, size: 18, color: AppColors.textSecondary),
+          Icon(icon, size: 18, color: tx.textSecondary),
           const SizedBox(width: 10),
           Text(label,
-              style: GoogleFonts.inter(
-                  fontSize: 13,
-                  color: AppColors.textPrimary)),
+              style: GoogleFonts.inter(fontSize: 13, color: tx.textPrimary)),
         ],
       ),
     );
   }
 
   void _handleMenuAction(String action, TorrentProvider provider) {
-    final engine = provider._engine;
     if (action == 'Pause All') {
-      for (final id in engine.torrents.keys) {
-        provider.pauseTorrent(id);
-      }
+      provider.pauseAll();
     } else if (action == 'Resume All') {
-      for (final id in engine.torrents.keys) {
-        provider.resumeTorrent(id);
-      }
+      provider.resumeAll();
     } else if (action == 'Remove All Completed') {
-      final completed = engine.torrents.entries
-          .where((e) => e.value.progress >= 1.0)
-          .map((e) => e.key)
-          .toList();
-      for (final id in completed) {
-        provider.removeTorrent(id);
-      }
+      provider.removeAllCompleted();
     }
   }
 
-  void _openDetail(BuildContext context, int id, TorrentInfo info) {
+  void _openDetail(BuildContext context, int id) {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => TorrentDetailScreen(torrentId: id),
@@ -186,8 +322,9 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
     int id,
     TorrentInfo info,
     TorrentProvider provider,
+    bool confirmOnDelete,
   ) {
-    final isPaused = info.appStatus == TorrentStatus.paused;
+    final isPaused = info.isPaused;
 
     showModalBottomSheet(
       context: context,
@@ -199,13 +336,21 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
           Navigator.pop(context);
           isPaused ? provider.resumeTorrent(id) : provider.pauseTorrent(id);
         },
+        onRecheck: () {
+          Navigator.pop(context);
+          provider.recheckTorrent(id);
+        },
         onRemove: () {
           Navigator.pop(context);
-          _showRemoveDialog(context, id, info, provider);
+          if (confirmOnDelete) {
+            _showRemoveDialog(context, id, info, provider);
+          } else {
+            provider.removeTorrent(id, deleteFiles: false);
+          }
         },
         onDetails: () {
           Navigator.pop(context);
-          _openDetail(context, id, info);
+          _openDetail(context, id);
         },
       ),
     );
@@ -217,26 +362,22 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
     TorrentInfo info,
     TorrentProvider provider,
   ) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tx = context.tx;
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        backgroundColor: isDark ? AppColors.surface : Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: AppColors.border),
-        ),
         title: Text('Remove Torrent',
-            style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
+            style: GoogleFonts.inter(
+                fontWeight: FontWeight.w700, color: tx.textPrimary)),
         content: Text(
           'How would you like to remove "${info.displayName}"?',
-          style: GoogleFonts.inter(fontSize: 14, color: AppColors.textSecondary),
+          style: GoogleFonts.inter(fontSize: 14, color: tx.textSecondary),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text('Cancel',
-                style: GoogleFonts.inter(color: AppColors.textSecondary)),
+                style: GoogleFonts.inter(color: tx.textSecondary)),
           ),
           TextButton(
             onPressed: () {
@@ -244,14 +385,14 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
               provider.removeTorrent(id, deleteFiles: false);
             },
             child: Text('Remove Only',
-                style: GoogleFonts.inter(color: AppColors.paused)),
+                style: GoogleFonts.inter(color: tx.paused)),
           ),
           FilledButton(
             onPressed: () {
               Navigator.pop(context);
               provider.removeTorrent(id, deleteFiles: true);
             },
-            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+            style: FilledButton.styleFrom(backgroundColor: tx.error),
             child: Text('Remove & Delete Files',
                 style: GoogleFonts.inter(
                     fontWeight: FontWeight.w600, color: Colors.white)),
@@ -263,54 +404,50 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
 }
 
 class _StatsBar extends StatelessWidget {
-  final dynamic engine;
+  final TorrentProvider provider;
 
-  const _StatsBar({required this.engine});
+  const _StatsBar({required this.provider});
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final torrents = engine.torrentList as List<TorrentInfo>;
-    final active = torrents.where((t) => t.appStatus == TorrentStatus.downloading).length;
-    final seeding = torrents.where((t) => t.appStatus == TorrentStatus.seeding).length;
-    final paused = torrents.where((t) => t.appStatus == TorrentStatus.paused).length;
+    final tx = context.tx;
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 2),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.surface : Colors.white,
+        color: tx.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: tx.border),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
           _StatItem(
-            count: active,
-            label: 'Downloading',
-            color: AppColors.downloading,
+            count: provider.activeCount,
+            label: 'Active',
+            color: tx.download,
             icon: Icons.arrow_downward_rounded,
           ),
-          _VertDivider(),
+          _VertDivider(color: tx.border),
           _StatItem(
-            count: seeding,
+            count: provider.seedingCount,
             label: 'Seeding',
-            color: AppColors.seeding,
+            color: tx.seeding,
             icon: Icons.arrow_upward_rounded,
           ),
-          _VertDivider(),
+          _VertDivider(color: tx.border),
           _StatItem(
-            count: paused,
+            count: provider.pausedCount,
             label: 'Paused',
-            color: AppColors.paused,
+            color: tx.paused,
             icon: Icons.pause_rounded,
           ),
-          _VertDivider(),
+          _VertDivider(color: tx.border),
           _StatItem(
-            count: torrents.length,
+            count: provider.torrents.length,
             label: 'Total',
-            color: AppColors.textSecondary,
+            color: tx.textSecondary,
             icon: Icons.list_rounded,
           ),
         ],
@@ -320,12 +457,12 @@ class _StatsBar extends StatelessWidget {
 }
 
 class _VertDivider extends StatelessWidget {
+  final Color color;
+  const _VertDivider({required this.color});
+
   @override
-  Widget build(BuildContext context) => Container(
-        width: 1,
-        height: 28,
-        color: AppColors.border,
-      );
+  Widget build(BuildContext context) =>
+      Container(width: 1, height: 28, color: color);
 }
 
 class _StatItem extends StatelessWidget {
@@ -343,6 +480,7 @@ class _StatItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tx = context.tx;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -357,283 +495,16 @@ class _StatItem extends StatelessWidget {
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
                 color: color,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ],
         ),
         Text(
           label,
-          style: GoogleFonts.inter(
-            fontSize: 10,
-            color: AppColors.textSecondary,
-          ),
+          style: GoogleFonts.inter(fontSize: 10, color: tx.textSecondary),
         ),
       ],
-    );
-  }
-}
-
-class _TorrentListItem extends StatelessWidget {
-  final int torrentId;
-  final TorrentInfo info;
-  final bool isSelected;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-
-  const _TorrentListItem({
-    required this.torrentId,
-    required this.info,
-    required this.isSelected,
-    required this.onTap,
-    required this.onLongPress,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final statusColor = info.statusColor;
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.surface : Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isSelected ? statusColor.withOpacity(0.5) : AppColors.border,
-          width: isSelected ? 1.5 : 1,
-        ),
-      ),
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        borderRadius: BorderRadius.circular(14),
-        splashColor: statusColor.withOpacity(0.08),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Row 1: Status dot + Name + Size
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3, right: 8),
-                    child: _AnimatedDot(color: statusColor,
-                        animate: info.appStatus == TorrentStatus.downloading ||
-                            info.appStatus == TorrentStatus.seeding),
-                  ),
-                  Expanded(
-                    child: Text(
-                      info.displayName,
-                      style: GoogleFonts.inter(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: isDark
-                            ? AppColors.textPrimary
-                            : AppColors.lightTextPrimary,
-                        height: 1.3,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  _SizeBadge(size: info.formattedSize),
-                ],
-              ),
-
-              const SizedBox(height: 10),
-
-              // Progress bar
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: info.progress.clamp(0.0, 1.0),
-                  backgroundColor: statusColor.withOpacity(0.15),
-                  valueColor: AlwaysStoppedAnimation<Color>(statusColor),
-                  minHeight: 5,
-                ),
-              ),
-
-              const SizedBox(height: 8),
-
-              // Row 2: Progress % + ETA + Speeds
-              Row(
-                children: [
-                  Text(
-                    info.formattedProgress,
-                    style: GoogleFonts.inter(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: statusColor,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  if (info.appStatus == TorrentStatus.downloading)
-                    Text(
-                      'ETA ${info.etaString}',
-                      style: GoogleFonts.inter(
-                          fontSize: 11, color: AppColors.textSecondary),
-                    ),
-                  if (info.appStatus == TorrentStatus.seeding)
-                    Text(
-                      'Ratio ${info.ratio}',
-                      style: GoogleFonts.inter(
-                          fontSize: 11, color: AppColors.seeding),
-                    ),
-                  const Spacer(),
-                  SpeedIndicator(
-                    downloadRate: info.downloadRate,
-                    uploadRate: info.uploadRate,
-                    compact: true,
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 6),
-
-              // Row 3: Peers + Seeds + Status chip
-              Row(
-                children: [
-                  Icon(Icons.people_outline_rounded,
-                      size: 12, color: AppColors.textSecondary),
-                  const SizedBox(width: 3),
-                  Text(
-                    'P: ${info.numPeers}',
-                    style: GoogleFonts.inter(
-                        fontSize: 11, color: AppColors.textSecondary),
-                  ),
-                  const SizedBox(width: 10),
-                  Icon(Icons.cloud_outlined,
-                      size: 12, color: AppColors.textSecondary),
-                  const SizedBox(width: 3),
-                  Text(
-                    'S: ${info.numSeeds}',
-                    style: GoogleFonts.inter(
-                        fontSize: 11, color: AppColors.textSecondary),
-                  ),
-                  const Spacer(),
-                  _StatusChip(label: info.statusLabel, color: statusColor),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AnimatedDot extends StatefulWidget {
-  final Color color;
-  final bool animate;
-  const _AnimatedDot({required this.color, required this.animate});
-
-  @override
-  State<_AnimatedDot> createState() => _AnimatedDotState();
-}
-
-class _AnimatedDotState extends State<_AnimatedDot>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _c;
-  late Animation<double> _a;
-
-  @override
-  void initState() {
-    super.initState();
-    _c = AnimationController(
-        vsync: this, duration: const Duration(seconds: 1))
-      ..repeat(reverse: true);
-    _a = Tween<double>(begin: 0.5, end: 1.0).animate(_c);
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.animate) {
-      return Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: widget.color,
-        ),
-      );
-    }
-    return AnimatedBuilder(
-      animation: _a,
-      builder: (_, __) => Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: widget.color.withOpacity(_a.value),
-          boxShadow: [
-            BoxShadow(
-              color: widget.color.withOpacity(0.5 * _a.value),
-              blurRadius: 4,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SizeBadge extends StatelessWidget {
-  final String size;
-  const _SizeBadge({required this.size});
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.inputFill : AppColors.lightBackground,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Text(
-        size,
-        style: GoogleFonts.inter(
-          fontSize: 11,
-          fontWeight: FontWeight.w500,
-          color: AppColors.textSecondary,
-        ),
-      ),
-    );
-  }
-}
-
-class _StatusChip extends StatelessWidget {
-  final String label;
-  final Color color;
-  const _StatusChip({required this.label, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.12),
-        borderRadius: BorderRadius.circular(5),
-      ),
-      child: Text(
-        label,
-        style: GoogleFonts.inter(
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
-          color: color,
-          letterSpacing: 0.3,
-        ),
-      ),
     );
   }
 }
@@ -642,6 +513,7 @@ class _TorrentContextMenu extends StatelessWidget {
   final TorrentInfo info;
   final bool isPaused;
   final VoidCallback onPauseResume;
+  final VoidCallback onRecheck;
   final VoidCallback onRemove;
   final VoidCallback onDetails;
 
@@ -649,36 +521,36 @@ class _TorrentContextMenu extends StatelessWidget {
     required this.info,
     required this.isPaused,
     required this.onPauseResume,
+    required this.onRecheck,
     required this.onRemove,
     required this.onDetails,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tx = context.tx;
+    final cs = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? AppColors.surface : Colors.white,
+        color: tx.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        border: const Border(top: BorderSide(color: AppColors.border)),
+        border: Border(top: BorderSide(color: tx.border)),
       ),
       child: SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Handle
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Container(
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: AppColors.border,
+                  color: tx.border,
                   borderRadius: BorderRadius.circular(4),
                 ),
               ),
             ),
-            // Torrent name header
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
               child: Text(
@@ -686,33 +558,36 @@ class _TorrentContextMenu extends StatelessWidget {
                 style: GoogleFonts.inter(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
-                  color: isDark ? AppColors.textPrimary : AppColors.lightTextPrimary,
+                  color: tx.textPrimary,
                 ),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
               ),
             ),
-            const Divider(color: AppColors.border, height: 1),
-            // Actions
+            Divider(color: tx.border, height: 1),
             _ContextAction(
-              icon: isPaused
-                  ? Icons.play_arrow_rounded
-                  : Icons.pause_rounded,
+              icon: isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
               label: isPaused ? 'Resume' : 'Pause',
-              color: isPaused ? AppColors.seeding : AppColors.paused,
+              color: isPaused ? tx.seeding : tx.paused,
               onTap: onPauseResume,
+            ),
+            _ContextAction(
+              icon: Icons.verified_outlined,
+              label: 'Recheck Integrity',
+              color: tx.checking,
+              onTap: onRecheck,
             ),
             _ContextAction(
               icon: Icons.info_outline_rounded,
               label: 'Details',
-              color: AppColors.accent,
+              color: cs.primary,
               onTap: onDetails,
             ),
             _ContextAction(
               icon: Icons.delete_outline_rounded,
               label: 'Remove',
-              color: AppColors.error,
+              color: tx.error,
               onTap: onRemove,
             ),
             const SizedBox(height: 8),
@@ -743,17 +618,14 @@ class _ContextAction extends StatelessWidget {
         width: 38,
         height: 38,
         decoration: BoxDecoration(
-          color: color.withOpacity(0.12),
+          color: color.withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Icon(icon, color: color, size: 20),
       ),
       title: Text(
         label,
-        style: GoogleFonts.inter(
-          fontWeight: FontWeight.w500,
-          color: color,
-        ),
+        style: GoogleFonts.inter(fontWeight: FontWeight.w500, color: color),
       ),
       onTap: onTap,
     );
@@ -766,6 +638,8 @@ class _EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tx = context.tx;
+    final cs = Theme.of(context).colorScheme;
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -775,13 +649,9 @@ class _EmptyState extends StatelessWidget {
             height: 96,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: AppColors.accent.withOpacity(0.1),
+              color: cs.primary.withValues(alpha: 0.12),
             ),
-            child: const Icon(
-              Icons.download_rounded,
-              size: 48,
-              color: AppColors.accent,
-            ),
+            child: Icon(Icons.download_rounded, size: 48, color: cs.primary),
           ),
           const SizedBox(height: 20),
           Text(
@@ -789,7 +659,7 @@ class _EmptyState extends StatelessWidget {
             style: GoogleFonts.inter(
               fontSize: 20,
               fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
+              color: tx.textPrimary,
             ),
           ),
           const SizedBox(height: 8),
@@ -797,7 +667,7 @@ class _EmptyState extends StatelessWidget {
             'Add a magnet link or .torrent file\nto start downloading',
             style: GoogleFonts.inter(
               fontSize: 14,
-              color: AppColors.textSecondary,
+              color: tx.textSecondary,
               height: 1.5,
             ),
             textAlign: TextAlign.center,
@@ -806,14 +676,10 @@ class _EmptyState extends StatelessWidget {
           FilledButton.icon(
             onPressed: onAdd,
             icon: const Icon(Icons.add_rounded),
-            label: Text('Add Torrent',
+            label: Text(AppStrings.addTorrent,
                 style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
             style: FilledButton.styleFrom(
-              backgroundColor: AppColors.accent,
-              foregroundColor: Colors.black,
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
             ),
           ),
         ],
