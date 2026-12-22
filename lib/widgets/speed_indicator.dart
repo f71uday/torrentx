@@ -16,20 +16,21 @@ class SpeedIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tx = context.tx;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         _SpeedChip(
           icon: Icons.arrow_downward_rounded,
           value: Formatter.formatSpeed(downloadRate),
-          color: AppColors.download,
+          color: tx.download,
           compact: compact,
         ),
         SizedBox(width: compact ? 8 : 12),
         _SpeedChip(
           icon: Icons.arrow_upward_rounded,
           value: Formatter.formatSpeed(uploadRate),
-          color: AppColors.upload,
+          color: tx.upload,
           compact: compact,
         ),
       ],

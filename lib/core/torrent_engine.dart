@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:libtorrent_flutter/libtorrent_flutter.dart';
 import '../models/app_settings.dart';
+import '../models/torrent_item.dart';
+import 'storage_paths.dart';
 
 class TorrentEngine extends ChangeNotifier {
   static TorrentEngine? _instance;
@@ -10,8 +13,14 @@ class TorrentEngine extends ChangeNotifier {
   TorrentEngine._();
 
   LibtorrentFlutter? _engine;
+  StreamSubscription<Map<int, TorrentInfo>>? _torrentSub;
+  StreamSubscription<Map<int, StreamInfo>>? _streamSub;
+
   bool _initialized = false;
   bool get initialized => _initialized;
+
+  String _resolvedSavePath = '';
+  String get resolvedSavePath => _resolvedSavePath;
 
   Map<int, TorrentInfo> _torrents = {};
   Map<int, TorrentInfo> get torrents => Map.unmodifiable(_torrents);
@@ -25,24 +34,41 @@ class TorrentEngine extends ChangeNotifier {
   String _errorMessage = '';
   String get errorMessage => _errorMessage;
 
+  int _errorSeq = 0;
+  int get errorSeq => _errorSeq;
+
+  String get libraryVersion {
+    try {
+      return _engine?.libraryVersion ?? '2.1.1';
+    } catch (_) {
+      return '2.1.1';
+    }
+  }
+
+  void _reportError(String message) {
+    _errorMessage = message;
+    _errorSeq++;
+    notifyListeners();
+  }
+
+  void clearError() {
+    if (_errorMessage.isEmpty) return;
+    _errorMessage = '';
+    notifyListeners();
+  }
+
   Future<void> init(AppSettings settings) async {
     if (_initialized) return;
     try {
-      String savePath = settings.savePath;
+      String savePath = settings.savePath.trim();
       if (savePath.isEmpty) {
-        // Use Downloads directory on Android
-        if (Platform.isAndroid) {
-          savePath = '/storage/emulated/0/Download/TorrentX';
-        } else {
-          savePath = Directory.systemTemp.path;
-        }
+        savePath = await StoragePaths.defaultDownloadPath();
       }
-
-      // Ensure directory exists
       final dir = Directory(savePath);
       if (!await dir.exists()) {
         await dir.create(recursive: true);
       }
+      _resolvedSavePath = savePath;
 
       await LibtorrentFlutter.init(
         defaultSavePath: savePath,
@@ -57,15 +83,14 @@ class TorrentEngine extends ChangeNotifier {
       );
 
       _engine = LibtorrentFlutter.instance;
+      _engine!.configureSession(settings.toBtConfig());
 
-      // Listen to torrent updates
-      _engine!.torrentUpdates.listen((map) {
+      _torrentSub = _engine!.torrentUpdates.listen((map) {
         _torrents = map;
         notifyListeners();
       });
 
-      // Listen to stream updates
-      _engine!.streamUpdates.listen((map) {
+      _streamSub = _engine!.streamUpdates.listen((map) {
         _streams = map;
         notifyListeners();
       });
@@ -73,47 +98,97 @@ class TorrentEngine extends ChangeNotifier {
       _initialized = true;
       notifyListeners();
     } catch (e) {
-      _errorMessage = e.toString();
-      notifyListeners();
+      _reportError('Failed to initialize torrent engine: $e');
+    }
+  }
+
+  Future<void> applySettings(AppSettings settings) async {
+    if (!_initialized || _engine == null) return;
+    try {
+      if (settings.savePath.trim().isNotEmpty) {
+        _resolvedSavePath = settings.savePath.trim();
+      } else {
+        _resolvedSavePath = await StoragePaths.defaultDownloadPath();
+      }
+      _engine!.setDownloadLimit(
+        settings.downloadLimitKBs > 0 ? settings.downloadLimitKBs * 1024 : 0,
+      );
+      _engine!.setUploadLimit(
+        settings.uploadLimitKBs > 0 ? settings.uploadLimitKBs * 1024 : 0,
+      );
+      _engine!.configureSession(settings.toBtConfig());
+    } catch (e) {
+      _reportError('Failed to apply engine settings: $e');
     }
   }
 
   // ─── Torrent Operations ─────────────────────────────────────────────────────
 
   int? addMagnet(String magnetUri, {String? savePath}) {
-    if (!_initialized || _engine == null) return null;
+    if (!_initialized || _engine == null) {
+      _reportError('Torrent engine is not initialized');
+      return null;
+    }
     try {
-      return _engine!.addMagnet(magnetUri, savePath);
+      final path = (savePath != null && savePath.trim().isNotEmpty)
+          ? savePath.trim()
+          : _resolvedSavePath;
+      return _engine!.addMagnet(magnetUri, path);
     } catch (e) {
-      _errorMessage = 'Failed to add magnet: $e';
-      notifyListeners();
+      _reportError('Failed to add magnet: $e');
       return null;
     }
   }
 
   int? addTorrentFile(String filePath, {String? savePath}) {
-    if (!_initialized || _engine == null) return null;
+    if (!_initialized || _engine == null) {
+      _reportError('Torrent engine is not initialized');
+      return null;
+    }
     try {
-      return _engine!.addTorrentFile(filePath, savePath);
+      final path = (savePath != null && savePath.trim().isNotEmpty)
+          ? savePath.trim()
+          : _resolvedSavePath;
+      return _engine!.addTorrentFile(filePath, path);
     } catch (e) {
-      _errorMessage = 'Failed to add torrent file: $e';
-      notifyListeners();
+      _reportError('Failed to add torrent file: $e');
       return null;
     }
   }
 
   void pauseTorrent(int id) {
-    _engine?.pauseTorrent(id);
+    try {
+      _engine?.pauseTorrent(id);
+    } catch (e) {
+      _reportError('Failed to pause torrent: $e');
+    }
   }
 
   void resumeTorrent(int id) {
-    _engine?.resumeTorrent(id);
+    try {
+      _engine?.resumeTorrent(id);
+    } catch (e) {
+      _reportError('Failed to resume torrent: $e');
+    }
+  }
+
+  void recheckTorrent(int id) {
+    try {
+      _engine?.recheckTorrent(id);
+    } catch (e) {
+      _reportError('Failed to recheck torrent: $e');
+    }
   }
 
   void removeTorrent(int id, {bool deleteFiles = false}) {
-    _engine?.removeTorrent(id, deleteFiles: deleteFiles);
-    _torrents.remove(id);
-    notifyListeners();
+    try {
+      _engine?.stopAllStreamsForTorrent(id);
+      _engine?.removeTorrent(id, deleteFiles: deleteFiles);
+      _torrents = Map<int, TorrentInfo>.from(_torrents)..remove(id);
+      notifyListeners();
+    } catch (e) {
+      _reportError('Failed to remove torrent: $e');
+    }
   }
 
   // ─── File Operations ────────────────────────────────────────────────────────
@@ -123,73 +198,95 @@ class TorrentEngine extends ChangeNotifier {
     try {
       return _engine!.getFiles(torrentId);
     } catch (e) {
+      _reportError('Failed to load file list: $e');
       return [];
+    }
+  }
+
+  void setFilePriorities(int torrentId, List<int> priorities) {
+    if (_engine == null) return;
+    try {
+      _engine!.setFilePriorities(torrentId, priorities);
+    } catch (e) {
+      _reportError('Failed to update file priorities: $e');
     }
   }
 
   // ─── Streaming ──────────────────────────────────────────────────────────────
 
-  StreamInfo? startStream(int torrentId, {int? fileIndex}) {
+  StreamInfo? startStream(int torrentId, {int fileIndex = -1}) {
     if (_engine == null) return null;
     try {
-      return _engine!.startStream(
+      final stream = _engine!.startStream(
         torrentId,
         fileIndex: fileIndex,
-        maxCacheBytes: 500 * 1024 * 1024,
+        maxCacheBytes: 256 * 1024 * 1024,
       );
+      _engine!.preloadStream(stream.id);
+      return stream;
     } catch (e) {
-      _errorMessage = 'Failed to start stream: $e';
-      notifyListeners();
+      _reportError('Failed to start stream: $e');
       return null;
     }
   }
 
   void stopStream(int streamId) {
-    _engine?.stopStream(streamId);
+    try {
+      _engine?.stopStream(streamId);
+    } catch (e) {
+      debugPrint('stopStream error: $e');
+    }
   }
 
   void stopAllStreamsForTorrent(int torrentId) {
-    _engine?.stopAllStreamsForTorrent(torrentId);
+    try {
+      _engine?.stopAllStreamsForTorrent(torrentId);
+    } catch (e) {
+      debugPrint('stopAllStreamsForTorrent error: $e');
+    }
   }
 
-  bool isStreaming(int torrentId) {
-    return _engine?.isStreaming(torrentId) ?? false;
-  }
+  StreamInfo? getStreamInfo(int streamId) => _engine?.getStreamInfo(streamId);
+
+  bool isStreaming(int torrentId) => _engine?.isStreaming(torrentId) ?? false;
 
   // ─── Speed Limits ───────────────────────────────────────────────────────────
 
-  void setDownloadLimit(int bytesPerSec) {
-    _engine?.setDownloadLimit(bytesPerSec);
-  }
+  void setDownloadLimit(int bytesPerSec) =>
+      _engine?.setDownloadLimit(bytesPerSec);
 
-  void setUploadLimit(int bytesPerSec) {
-    _engine?.setUploadLimit(bytesPerSec);
-  }
+  void setUploadLimit(int bytesPerSec) => _engine?.setUploadLimit(bytesPerSec);
 
   // ─── Stats ───────────────────────────────────────────────────────────────────
 
-  int get totalDownloadRate {
-    return _torrents.values
-        .fold(0, (sum, t) => sum + t.downloadRate);
-  }
+  int get totalDownloadRate =>
+      _torrents.values.fold(0, (sum, t) => sum + t.downloadRate);
 
-  int get totalUploadRate {
-    return _torrents.values
-        .fold(0, (sum, t) => sum + t.uploadRate);
-  }
+  int get totalUploadRate =>
+      _torrents.values.fold(0, (sum, t) => sum + t.uploadRate);
 
-  int get activeCount {
-    return _torrents.values.where((t) => t.state == TorrentState.downloading).length;
-  }
+  int get activeCount => _torrents.values.where((t) {
+        final s = t.appStatus;
+        return s == TorrentStatus.downloading ||
+            s == TorrentStatus.metadata ||
+            s == TorrentStatus.checking ||
+            s == TorrentStatus.queued;
+      }).length;
 
-  int get seedingCount {
-    return _torrents.values.where((t) => t.state == TorrentState.seeding).length;
-  }
+  int get seedingCount => _torrents.values
+      .where((t) => t.appStatus == TorrentStatus.seeding)
+      .length;
+
+  int get pausedCount => _torrents.values
+      .where((t) => t.appStatus == TorrentStatus.paused)
+      .length;
 
   // ─── Cleanup ─────────────────────────────────────────────────────────────────
 
   @override
   Future<void> dispose() async {
+    await _torrentSub?.cancel();
+    await _streamSub?.cancel();
     await _engine?.dispose();
     super.dispose();
   }

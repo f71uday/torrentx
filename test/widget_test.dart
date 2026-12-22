@@ -1,30 +1,59 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:torrentx/main.dart';
+import 'package:provider/provider.dart';
+import 'package:torrentx/app.dart';
+import 'package:torrentx/core/torrent_engine.dart';
+import 'package:torrentx/models/app_settings.dart';
+import 'package:torrentx/providers/rss_provider.dart';
+import 'package:torrentx/providers/search_provider.dart';
+import 'package:torrentx/providers/settings_provider.dart';
+import 'package:torrentx/providers/torrent_provider.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('TorrentXApp renders navigation and switches tabs',
+      (WidgetTester tester) async {
+    final settingsProvider = SettingsProvider(
+      initialSettings: const AppSettings(themeMode: ThemeMode.dark),
+    );
+    final engine = TorrentEngine.instance;
+    final torrentProvider = TorrentProvider(
+      engine,
+      settingsProvider,
+      enablePlatformIntegrations: false,
+    );
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<SettingsProvider>.value(
+              value: settingsProvider),
+          ChangeNotifierProvider<TorrentEngine>.value(value: engine),
+          ChangeNotifierProvider<TorrentProvider>.value(value: torrentProvider),
+          ChangeNotifierProvider<SearchProvider>(
+              create: (_) => SearchProvider()),
+          ChangeNotifierProvider<RssProvider>(
+            create: (_) => RssProvider(torrentProvider),
+          ),
+        ],
+        child: const TorrentXApp(),
+      ),
+    );
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.text('TorrentX'), findsOneWidget);
+    expect(find.text('No Torrents Yet'), findsOneWidget);
+
+    await tester.tap(find.text('Search'));
+    await tester.pumpAndSettle();
+    expect(find.text('Configure an Indexer'), findsOneWidget);
+
+    await tester.tap(find.text('RSS'));
+    await tester.pumpAndSettle();
+    expect(find.text('RSS Auto-Download'), findsOneWidget);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Theme Mode'), findsOneWidget);
   });
 }

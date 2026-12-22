@@ -16,36 +16,36 @@ class TorrentProgressBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final clamped = progress.clamp(0.0, 1.0);
     return ClipRRect(
       borderRadius: BorderRadius.circular(height),
       child: Stack(
         children: [
-          // Track
           Container(
             height: height,
+            width: double.infinity,
             decoration: BoxDecoration(
-              color: color.withOpacity(0.15),
+              color: color.withValues(alpha: 0.16),
               borderRadius: BorderRadius.circular(height),
             ),
           ),
-          // Fill
-          FractionallySizedBox(
-            widthFactor: progress.clamp(0.0, 1.0),
-            child: animated
-                ? TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: progress.clamp(0.0, 1.0)),
-                    duration: const Duration(milliseconds: 400),
-                    curve: Curves.easeOut,
-                    builder: (context, value, child) {
-                      return _ProgressFill(
-                        color: color,
-                        height: height,
-                        progress: value,
-                      );
-                    },
-                  )
-                : _ProgressFill(color: color, height: height, progress: progress),
-          ),
+          if (animated)
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: clamped),
+              duration: const Duration(milliseconds: 350),
+              curve: Curves.easeOut,
+              builder: (context, value, _) {
+                return FractionallySizedBox(
+                  widthFactor: value,
+                  child: _ProgressFill(color: color, height: height),
+                );
+              },
+            )
+          else
+            FractionallySizedBox(
+              widthFactor: clamped,
+              child: _ProgressFill(color: color, height: height),
+            ),
         ],
       ),
     );
@@ -55,13 +55,8 @@ class TorrentProgressBar extends StatelessWidget {
 class _ProgressFill extends StatelessWidget {
   final Color color;
   final double height;
-  final double progress;
 
-  const _ProgressFill({
-    required this.color,
-    required this.height,
-    required this.progress,
-  });
+  const _ProgressFill({required this.color, required this.height});
 
   @override
   Widget build(BuildContext context) {
@@ -70,14 +65,11 @@ class _ProgressFill extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(height),
         gradient: LinearGradient(
-          colors: [
-            color.withOpacity(0.9),
-            color,
-          ],
+          colors: [color.withValues(alpha: 0.85), color],
         ),
         boxShadow: [
           BoxShadow(
-            color: color.withOpacity(0.4),
+            color: color.withValues(alpha: 0.35),
             blurRadius: 4,
             offset: const Offset(0, 1),
           ),
