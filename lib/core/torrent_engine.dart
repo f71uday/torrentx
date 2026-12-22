@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:libtorrent_flutter/libtorrent_flutter.dart';
 import '../models/app_settings.dart';
@@ -61,12 +60,15 @@ class TorrentEngine extends ChangeNotifier {
     if (_initialized) return;
     try {
       String savePath = settings.savePath.trim();
+      final fallbackPath = await StoragePaths.defaultDownloadPath();
       if (savePath.isEmpty) {
-        savePath = await StoragePaths.defaultDownloadPath();
-      }
-      final dir = Directory(savePath);
-      if (!await dir.exists()) {
-        await dir.create(recursive: true);
+        savePath = fallbackPath;
+      } else if (!await StoragePaths.isDirectoryWritable(savePath)) {
+        _reportError(
+          'No write access to "$savePath". Using default folder instead. '
+          'Re-select it in Settings to grant All Files Access.',
+        );
+        savePath = fallbackPath;
       }
       _resolvedSavePath = savePath;
 
@@ -105,8 +107,16 @@ class TorrentEngine extends ChangeNotifier {
   Future<void> applySettings(AppSettings settings) async {
     if (!_initialized || _engine == null) return;
     try {
-      if (settings.savePath.trim().isNotEmpty) {
-        _resolvedSavePath = settings.savePath.trim();
+      final candidate = settings.savePath.trim();
+      if (candidate.isNotEmpty) {
+        if (await StoragePaths.isDirectoryWritable(candidate)) {
+          _resolvedSavePath = candidate;
+        } else {
+          _resolvedSavePath = await StoragePaths.defaultDownloadPath();
+          _reportError(
+            'No write access to "$candidate". Using default folder instead.',
+          );
+        }
       } else {
         _resolvedSavePath = await StoragePaths.defaultDownloadPath();
       }

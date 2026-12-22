@@ -7,6 +7,7 @@ class RssFeed {
   final String includeFilter;
   final String excludeFilter;
   final bool useRegex;
+  final String category;
   final int? lastRefreshedAtMs;
   final String? lastError;
 
@@ -19,6 +20,7 @@ class RssFeed {
     this.includeFilter = '',
     this.excludeFilter = '',
     this.useRegex = false,
+    this.category = 'Uncategorized',
     this.lastRefreshedAtMs,
     this.lastError,
   });
@@ -31,6 +33,7 @@ class RssFeed {
     String? includeFilter,
     String? excludeFilter,
     bool? useRegex,
+    String? category,
     int? lastRefreshedAtMs,
     String? lastError,
     bool clearError = false,
@@ -44,6 +47,7 @@ class RssFeed {
         includeFilter: includeFilter ?? this.includeFilter,
         excludeFilter: excludeFilter ?? this.excludeFilter,
         useRegex: useRegex ?? this.useRegex,
+        category: category ?? this.category,
         lastRefreshedAtMs: lastRefreshedAtMs ?? this.lastRefreshedAtMs,
         lastError: clearError ? null : (lastError ?? this.lastError),
       );
@@ -57,20 +61,28 @@ class RssFeed {
         'includeFilter': includeFilter,
         'excludeFilter': excludeFilter,
         'useRegex': useRegex,
+        'category': category,
         'lastRefreshedAtMs': lastRefreshedAtMs,
       };
 
-  factory RssFeed.fromJson(Map<String, dynamic> json) => RssFeed(
-        id: json['id'] as String,
-        name: (json['name'] as String?) ?? 'Feed',
-        url: (json['url'] as String?) ?? '',
-        enabled: (json['enabled'] as bool?) ?? true,
-        autoDownload: (json['autoDownload'] as bool?) ?? false,
-        includeFilter: (json['includeFilter'] as String?) ?? '',
-        excludeFilter: (json['excludeFilter'] as String?) ?? '',
-        useRegex: (json['useRegex'] as bool?) ?? false,
-        lastRefreshedAtMs: json['lastRefreshedAtMs'] as int?,
-      );
+  factory RssFeed.fromJson(Map<String, dynamic> json) {
+    final rawCategory = json['category'] as String?;
+    final category = (rawCategory != null && rawCategory.trim().isNotEmpty)
+        ? rawCategory.trim()
+        : 'Uncategorized';
+    return RssFeed(
+      id: json['id'] as String,
+      name: (json['name'] as String?) ?? 'Feed',
+      url: (json['url'] as String?) ?? '',
+      enabled: (json['enabled'] as bool?) ?? true,
+      autoDownload: (json['autoDownload'] as bool?) ?? false,
+      includeFilter: (json['includeFilter'] as String?) ?? '',
+      excludeFilter: (json['excludeFilter'] as String?) ?? '',
+      useRegex: (json['useRegex'] as bool?) ?? false,
+      category: category,
+      lastRefreshedAtMs: json['lastRefreshedAtMs'] as int?,
+    );
+  }
 }
 
 class RssFeedItem {

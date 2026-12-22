@@ -1,8 +1,45 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 
-/// Platform-appropriate directory resolution without requiring broad storage permissions.
+/// Platform-appropriate directory resolution and writability checks.
 class StoragePaths {
+  /// Verifies that native code (libtorrent) can create and write files in [path].
+  static Future<bool> isDirectoryWritable(String path) async {
+    final trimmed = path.trim();
+    if (trimmed.isEmpty) return false;
+    try {
+      final dir = Directory(trimmed);
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      final probe = File(
+        '${dir.path}${Platform.pathSeparator}.torrentx_write_test_${DateTime.now().microsecondsSinceEpoch}',
+      );
+      await probe.writeAsBytes(const [0], flush: true);
+      await probe.delete();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Ensures [path] is writable; on Android 11+ requests `MANAGE_EXTERNAL_STORAGE`
+  /// when a user selects a shared folder that rejects direct POSIX writes.
+  static Future<bool> ensureWritableFolder(String path) async {
+    if (await isDirectoryWritable(path)) return true;
+    if (!kIsWeb && Platform.isAndroid) {
+      final status = await Permission.manageExternalStorage.status;
+      if (!status.isGranted) {
+        final requested = await Permission.manageExternalStorage.request();
+        if (requested.isGranted) {
+          return isDirectoryWritable(path);
+        }
+      }
+    }
+    return false;
+  }
   static Future<String> defaultDownloadPath() async {
     try {
       if (Platform.isMacOS || Platform.isLinux || Platform.isWindows) {

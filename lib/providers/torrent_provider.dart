@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:app_links/app_links.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
 import 'package:libtorrent_flutter/libtorrent_flutter.dart';
@@ -14,6 +15,7 @@ import '../models/app_settings.dart';
 import '../models/torrent_item.dart';
 import '../services/torrent_persistence_service.dart';
 import '../utils/formatter.dart';
+import '../utils/magnet_utils.dart';
 import 'settings_provider.dart';
 
 class TorrentProvider extends ChangeNotifier {
@@ -28,6 +30,7 @@ class TorrentProvider extends ChangeNotifier {
   final Set<int> _notifiedCompleted = {};
   final Set<int> _wifiPausedIds = {};
   final Set<int> _ratioPausedIds = {};
+  final Set<int> _appliedPrioritiesIds = {};
   final Map<int, SavedTorrentRecord> _recordsById = {};
 
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
@@ -74,7 +77,101 @@ class TorrentProvider extends ChangeNotifier {
   bool get isOnWifi => _isOnWifi;
   bool get wifiRestricted => _wifiRestricted;
 
+  /// Default categories followed by any custom categories present on torrents.
+  List<String> get availableCategories {
+    final result = <String>[...kDefaultCategories];
+    final seen = <String>{...kDefaultCategories};
+    for (final rec in _recordsById.values) {
+      final normalized = _normalizeCategory(rec.category);
+      if (seen.add(normalized)) {
+        result.add(normalized);
+      }
+    }
+    return List.unmodifiable(result);
+  }
+
+  /// Category assigned to torrent [id], defaulting to `'Uncategorized'`.
+  String categoryFor(int id) => _recordsById[id]?.category ?? 'Uncategorized';
+
+  /// Map of torrent IDs to their assigned categories.
+  Map<int, String> get categoriesById {
+    final map = <int, String>{};
+    for (final entry in _recordsById.entries) {
+      map[entry.key] = _normalizeCategory(entry.value.category);
+    }
+    for (final id in _engine.torrents.keys) {
+      map.putIfAbsent(id, () => 'Uncategorized');
+    }
+    return Map.unmodifiable(map);
+  }
+
+  /// Magnet URI stored for [id], or one reconstructed from its saved info-hash.
+  String? magnetUriFor(int id) {
+    final rec = _recordsById[id];
+    if (rec == null) return null;
+    final magnet = rec.magnetUri;
+    if (magnet != null && magnet.isNotEmpty) {
+      return magnet;
+    }
+    final hash = rec.infoHash;
+    if (hash != null && hash.isNotEmpty) {
+      return MagnetUtils.buildMagnetFromHash(
+        hash,
+        name: _engine.torrents[id]?.name ?? rec.displayName,
+      );
+    }
+    return null;
+  }
+
+  /// Persisted file priority overrides (`fileIndex -> FilePriority`) for [id].
+  Map<int, int> filePrioritiesFor(int id) =>
+      Map.unmodifiable(_recordsById[id]?.filePriorities ?? const {});
+
+  /// Returns the existing torrent ID matching [magnetOrHash], if any.
+  int? findIdByMagnetOrHash(String? magnetOrHash) {
+    if (magnetOrHash == null) return null;
+    final trimmed = magnetOrHash.trim();
+    if (trimmed.isEmpty) return null;
+    final targetHash = MagnetUtils.extractInfoHash(trimmed);
+    for (final entry in _recordsById.entries) {
+      final rec = entry.value;
+      if (targetHash != null) {
+        final recHash = rec.infoHash?.toLowerCase() ??
+            MagnetUtils.extractInfoHash(rec.magnetUri);
+        if (recHash != null && recHash == targetHash) {
+          return entry.key;
+        }
+      }
+      final recMagnet = rec.magnetUri;
+      if (recMagnet != null && recMagnet.trim() == trimmed) {
+        return entry.key;
+      }
+    }
+    return null;
+  }
+
+  /// Whether a torrent matching [magnetOrHash] is already in the library.
+  bool containsMagnetOrHash(String? magnetOrHash) =>
+      findIdByMagnetOrHash(magnetOrHash) != null;
+
+  /// Whether a torrent with the given `btih` [infoHash] is already in the library.
+  bool containsInfoHash(String infoHash) {
+    final target = MagnetUtils.extractInfoHash(infoHash);
+    if (target == null) return false;
+    for (final rec in _recordsById.values) {
+      final recHash = rec.infoHash?.toLowerCase() ??
+          MagnetUtils.extractInfoHash(rec.magnetUri);
+      if (recHash == target) return true;
+    }
+    return false;
+  }
+
   AppSettings get _settings => _settingsProvider.settings;
+
+  String _normalizeCategory(String? category) {
+    final trimmed = category?.trim() ?? '';
+    return trimmed.isEmpty ? 'Uncategorized' : trimmed;
+  }
 
   // ─── Initialization ─────────────────────────────────────────────────────────
 
@@ -138,13 +235,46 @@ class TorrentProvider extends ChangeNotifier {
     }
   }
 
+  static const MethodChannel _contentUriChannel =
+      MethodChannel('com.torrentx.torrentx/content_uri');
+
+  String? _lastIncomingUri;
+  DateTime? _lastIncomingAt;
+
   Future<void> _handleIncomingUri(Uri uri) async {
     if (_disposed) return;
     final raw = uri.toString();
+    final now = DateTime.now();
+    if (_lastIncomingUri == raw &&
+        _lastIncomingAt != null &&
+        now.difference(_lastIncomingAt!) < const Duration(seconds: 2)) {
+      return;
+    }
+    _lastIncomingUri = raw;
+    _lastIncomingAt = now;
+
     if (uri.scheme == 'magnet' || raw.startsWith('magnet:')) {
       addMagnet(raw);
-    } else if (uri.scheme == 'file' && uri.path.toLowerCase().endsWith('.torrent')) {
+    } else if (uri.scheme == 'file' &&
+        uri.path.toLowerCase().endsWith('.torrent')) {
       await addTorrentFile(uri.toFilePath());
+    } else if (!kIsWeb && Platform.isAndroid && uri.scheme == 'content') {
+      try {
+        final localPath = await _contentUriChannel.invokeMethod<String>(
+          'copyContentUri',
+          {'uri': raw},
+        );
+        if (localPath == null || localPath.isEmpty) return;
+        await addTorrentFile(localPath);
+        try {
+          final tempFile = File(localPath);
+          if (await tempFile.exists()) {
+            await tempFile.delete();
+          }
+        } catch (_) {}
+      } catch (e) {
+        debugPrint('Failed to handle incoming content URI ($raw): $e');
+      }
     }
   }
 
@@ -193,10 +323,29 @@ class TorrentProvider extends ChangeNotifier {
       unawaited(_restoreSavedTorrents());
     }
     _syncSavedMetadata();
+    _applySavedFilePriorities();
     _checkCompletions();
     _checkSeedRatios();
     unawaited(_updateForegroundService());
     if (!_disposed) notifyListeners();
+  }
+
+  void _applySavedFilePriorities() {
+    for (final entry in _engine.torrents.entries) {
+      final id = entry.key;
+      final info = entry.value;
+      if (!info.hasMetadata || _appliedPrioritiesIds.contains(id)) continue;
+      final rec = _recordsById[id];
+      if (rec == null || rec.filePriorities.isEmpty) continue;
+      final files = _engine.getFiles(id);
+      if (files.isEmpty) continue;
+      final list = List<int>.generate(
+        files.length,
+        (i) => rec.filePriorities[i] ?? FilePriority.normal,
+      );
+      _engine.setFilePriorities(id, list);
+      _appliedPrioritiesIds.add(id);
+    }
   }
 
   void _syncSavedMetadata() {
@@ -279,6 +428,40 @@ class TorrentProvider extends ChangeNotifier {
     }
   }
 
+  /// Shows a notification when an RSS auto-download rule adds a torrent.
+  Future<void> showRssAutoDownloadNotification({
+    required String feedName,
+    required String title,
+  }) async {
+    if (!_notificationsReady || !_settings.rssNotifyAutoDownload) return;
+    try {
+      const details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          'torrentx_rss',
+          'RSS Auto-Downloads',
+          channelDescription:
+              'Notifies when an RSS rule automatically adds a torrent',
+          importance: Importance.defaultImportance,
+          priority: Priority.defaultPriority,
+          icon: '@mipmap/ic_launcher',
+        ),
+        iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
+        macOS:
+            DarwinNotificationDetails(presentAlert: true, presentSound: true),
+      );
+      final notifId = 100000 +
+          ((feedName.hashCode ^ title.hashCode) & 0x3FFFFFFF) % 1000000;
+      await _notifications.show(
+        notifId,
+        'RSS Auto-Download • $feedName',
+        title.isEmpty ? 'Added a matching torrent' : title,
+        details,
+      );
+    } catch (e) {
+      debugPrint('Failed to show RSS notification: $e');
+    }
+  }
+
   Future<void> _updateForegroundService() async {
     if (!TorrentForegroundService.isSupported) return;
     final hasActive = _engine.activeCount > 0 || _engine.seedingCount > 0;
@@ -310,16 +493,29 @@ class TorrentProvider extends ChangeNotifier {
     _restored = true;
     final saved = await _persistence.loadAll();
     for (final rec in saved) {
+      final effectiveSavePath = (rec.savePath.trim().isNotEmpty &&
+              await StoragePaths.isDirectoryWritable(rec.savePath))
+          ? rec.savePath
+          : _engine.resolvedSavePath;
       int? id;
       if (rec.magnetUri != null && rec.magnetUri!.isNotEmpty) {
-        id = _engine.addMagnet(rec.magnetUri!, savePath: rec.savePath);
+        id = _engine.addMagnet(rec.magnetUri!, savePath: effectiveSavePath);
       } else if (rec.torrentFilePath != null &&
           rec.torrentFilePath!.isNotEmpty &&
           await File(rec.torrentFilePath!).exists()) {
-        id = _engine.addTorrentFile(rec.torrentFilePath!, savePath: rec.savePath);
+        id = _engine.addTorrentFile(
+          rec.torrentFilePath!,
+          savePath: effectiveSavePath,
+        );
       }
       if (id != null) {
-        _recordsById[id] = rec;
+        final extractedHash =
+            rec.infoHash ?? MagnetUtils.extractInfoHash(rec.magnetUri);
+        final updatedRec = rec.copyWith(
+          savePath: effectiveSavePath,
+          infoHash: extractedHash ?? rec.infoHash,
+        );
+        _recordsById[id] = updatedRec;
         if (rec.isPaused || _wifiRestricted) {
           _engine.pauseTorrent(id);
           if (!rec.isPaused && _wifiRestricted) {
@@ -346,7 +542,11 @@ class TorrentProvider extends ChangeNotifier {
 
   void clearError() => _engine.clearError();
 
-  int? addMagnet(String uri, {String? savePath}) {
+  int? addMagnet(
+    String uri, {
+    String? savePath,
+    String category = 'Uncategorized',
+  }) {
     final trimmed = uri.trim();
     final targetPath = (savePath != null && savePath.trim().isNotEmpty)
         ? savePath.trim()
@@ -359,6 +559,8 @@ class TorrentProvider extends ChangeNotifier {
         savePath: targetPath,
         isPaused: _wifiRestricted,
         addedAtMs: DateTime.now().millisecondsSinceEpoch,
+        category: _normalizeCategory(category),
+        infoHash: MagnetUtils.extractInfoHash(trimmed),
       );
       if (_wifiRestricted) {
         _wifiPausedIds.add(id);
@@ -369,7 +571,11 @@ class TorrentProvider extends ChangeNotifier {
     return id;
   }
 
-  Future<int?> addTorrentFile(String path, {String? savePath}) async {
+  Future<int?> addTorrentFile(
+    String path, {
+    String? savePath,
+    String category = 'Uncategorized',
+  }) async {
     final targetPath = (savePath != null && savePath.trim().isNotEmpty)
         ? savePath.trim()
         : _engine.resolvedSavePath;
@@ -387,6 +593,7 @@ class TorrentProvider extends ChangeNotifier {
         savePath: targetPath,
         isPaused: _wifiRestricted,
         addedAtMs: DateTime.now().millisecondsSinceEpoch,
+        category: _normalizeCategory(category),
       );
       if (_wifiRestricted) {
         _wifiPausedIds.add(id);
@@ -398,9 +605,13 @@ class TorrentProvider extends ChangeNotifier {
   }
 
   /// Downloads a remote `.torrent` URL to app support storage and adds it.
-  Future<int?> addRemoteTorrentUrl(String url, {String? savePath}) async {
-    if (url.trim().startsWith('magnet:')) {
-      return addMagnet(url, savePath: savePath);
+  Future<int?> addRemoteTorrentUrl(
+    String url, {
+    String? savePath,
+    String category = 'Uncategorized',
+  }) async {
+    if (MagnetUtils.isMagnet(url)) {
+      return addMagnet(url, savePath: savePath, category: category);
     }
     try {
       final response = await http
@@ -425,6 +636,7 @@ class TorrentProvider extends ChangeNotifier {
           savePath: targetPath,
           isPaused: _wifiRestricted,
           addedAtMs: DateTime.now().millisecondsSinceEpoch,
+          category: _normalizeCategory(category),
         );
         if (_wifiRestricted) {
           _wifiPausedIds.add(id);
@@ -436,6 +648,58 @@ class TorrentProvider extends ChangeNotifier {
     } catch (e) {
       debugPrint('Failed to fetch remote torrent: $e');
       return null;
+    }
+  }
+
+  void setCategory(int id, String category) {
+    final normalized = _normalizeCategory(category);
+    final rec = _recordsById[id];
+    if (rec != null) {
+      if (rec.category == normalized) return;
+      _recordsById[id] = rec.copyWith(category: normalized);
+    } else if (_engine.torrents.containsKey(id)) {
+      final info = _engine.torrents[id]!;
+      _recordsById[id] = SavedTorrentRecord(
+        key: 'c_${DateTime.now().microsecondsSinceEpoch}_$id',
+        savePath: info.savePath,
+        isPaused: info.isPaused,
+        addedAtMs: DateTime.now().millisecondsSinceEpoch,
+        displayName: info.name.isNotEmpty ? info.name : null,
+        category: normalized,
+      );
+    } else {
+      return;
+    }
+    unawaited(_persistRecords());
+    if (!_disposed) notifyListeners();
+  }
+
+  void setCategoryForMany(Iterable<int> ids, String category) {
+    final normalized = _normalizeCategory(category);
+    bool changed = false;
+    for (final id in ids) {
+      final rec = _recordsById[id];
+      if (rec != null) {
+        if (rec.category != normalized) {
+          _recordsById[id] = rec.copyWith(category: normalized);
+          changed = true;
+        }
+      } else if (_engine.torrents.containsKey(id)) {
+        final info = _engine.torrents[id]!;
+        _recordsById[id] = SavedTorrentRecord(
+          key: 'c_${DateTime.now().microsecondsSinceEpoch}_$id',
+          savePath: info.savePath,
+          isPaused: info.isPaused,
+          addedAtMs: DateTime.now().millisecondsSinceEpoch,
+          displayName: info.name.isNotEmpty ? info.name : null,
+          category: normalized,
+        );
+        changed = true;
+      }
+    }
+    if (changed) {
+      unawaited(_persistRecords());
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -466,6 +730,24 @@ class TorrentProvider extends ChangeNotifier {
     }
   }
 
+  void pauseMany(Iterable<int> ids) {
+    for (final id in ids.toList()) {
+      pauseTorrent(id);
+    }
+  }
+
+  void resumeMany(Iterable<int> ids) {
+    for (final id in ids.toList()) {
+      resumeTorrent(id);
+    }
+  }
+
+  void removeMany(Iterable<int> ids, {bool deleteFiles = false}) {
+    for (final id in ids.toList()) {
+      removeTorrent(id, deleteFiles: deleteFiles);
+    }
+  }
+
   void removeAllCompleted() {
     final completed = _engine.torrents.entries
         .where((e) => e.value.progress >= 1.0 || e.value.isFinished)
@@ -480,6 +762,7 @@ class TorrentProvider extends ChangeNotifier {
     _notifiedCompleted.remove(id);
     _wifiPausedIds.remove(id);
     _ratioPausedIds.remove(id);
+    _appliedPrioritiesIds.remove(id);
     final rec = _recordsById.remove(id);
     if (rec?.torrentFilePath != null) {
       unawaited(_persistence.deleteCopiedTorrentFile(rec!.torrentFilePath));
@@ -490,8 +773,46 @@ class TorrentProvider extends ChangeNotifier {
 
   List<FileInfo> getFiles(int id) => _engine.getFiles(id);
 
-  void setFilePriorities(int id, List<int> priorities) =>
-      _engine.setFilePriorities(id, priorities);
+  void setFilePriorityMap(int id, Map<int, int> priorities, int fileCount) {
+    final cleaned = <int, int>{};
+    for (final entry in priorities.entries) {
+      if (entry.key >= 0 && (fileCount <= 0 || entry.key < fileCount)) {
+        cleaned[entry.key] = entry.value;
+      }
+    }
+    if (fileCount > 0) {
+      final list = List<int>.generate(
+        fileCount,
+        (i) => cleaned[i] ?? FilePriority.normal,
+      );
+      _engine.setFilePriorities(id, list);
+      _appliedPrioritiesIds.add(id);
+    }
+    final rec = _recordsById[id];
+    if (rec != null) {
+      _recordsById[id] = rec.copyWith(
+        filePriorities: Map.unmodifiable(cleaned),
+      );
+      unawaited(_persistRecords());
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  void setFilePriorities(int id, List<int> priorities) {
+    _engine.setFilePriorities(id, priorities);
+    final map = <int, int>{
+      for (int i = 0; i < priorities.length; i++) i: priorities[i],
+    };
+    _appliedPrioritiesIds.add(id);
+    final rec = _recordsById[id];
+    if (rec != null) {
+      _recordsById[id] = rec.copyWith(
+        filePriorities: Map.unmodifiable(map),
+      );
+      unawaited(_persistRecords());
+    }
+    if (!_disposed) notifyListeners();
+  }
 
   StreamInfo? startStream(int id, {int fileIndex = -1}) =>
       _engine.startStream(id, fileIndex: fileIndex);

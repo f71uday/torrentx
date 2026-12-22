@@ -3,6 +3,41 @@ import 'package:libtorrent_flutter/libtorrent_flutter.dart';
 import '../core/constants.dart';
 import '../utils/formatter.dart';
 
+/// Default torrent categories shown across filters, sheets, and RSS feeds.
+const List<String> kDefaultCategories = [
+  'Uncategorized',
+  'Movies',
+  'Music',
+  'Software',
+  'Games',
+];
+
+/// Standard libtorrent file download priorities.
+class FilePriority {
+  FilePriority._();
+
+  static const int skip = 0;
+  static const int low = 1;
+  static const int normal = 4;
+  static const int high = 7;
+
+  static const List<int> all = [skip, low, normal, high];
+
+  static String label(int priority) {
+    switch (priority) {
+      case skip:
+        return 'Skip';
+      case low:
+        return 'Low';
+      case high:
+        return 'High';
+      case normal:
+      default:
+        return 'Normal';
+    }
+  }
+}
+
 enum TorrentStatus {
   downloading,
   seeding,
@@ -183,10 +218,18 @@ List<MapEntry<int, TorrentInfo>> filterAndSortTorrents(
   TorrentSort sort = TorrentSort.name,
   bool ascending = true,
   String query = '',
+  String? category,
+  Map<int, String>? categoriesById,
 }) {
   final q = query.trim().toLowerCase();
+  final filterByCategory =
+      category != null && category.isNotEmpty && category != 'All';
   final list = torrents.entries.where((entry) {
     if (!filter.matches(entry.value)) return false;
+    if (filterByCategory) {
+      final entryCategory = categoriesById?[entry.key] ?? 'Uncategorized';
+      if (entryCategory != category) return false;
+    }
     if (q.isNotEmpty && !entry.value.name.toLowerCase().contains(q)) {
       return false;
     }
@@ -230,6 +273,9 @@ class SavedTorrentRecord {
   final bool isPaused;
   final int addedAtMs;
   final String? displayName;
+  final String category;
+  final Map<int, int> filePriorities;
+  final String? infoHash;
 
   const SavedTorrentRecord({
     required this.key,
@@ -239,12 +285,18 @@ class SavedTorrentRecord {
     this.isPaused = false,
     required this.addedAtMs,
     this.displayName,
+    this.category = 'Uncategorized',
+    this.filePriorities = const {},
+    this.infoHash,
   });
 
   SavedTorrentRecord copyWith({
     bool? isPaused,
     String? displayName,
     String? savePath,
+    String? category,
+    Map<int, int>? filePriorities,
+    String? infoHash,
   }) =>
       SavedTorrentRecord(
         key: key,
@@ -254,6 +306,9 @@ class SavedTorrentRecord {
         isPaused: isPaused ?? this.isPaused,
         addedAtMs: addedAtMs,
         displayName: displayName ?? this.displayName,
+        category: category ?? this.category,
+        filePriorities: filePriorities ?? this.filePriorities,
+        infoHash: infoHash ?? this.infoHash,
       );
 
   Map<String, dynamic> toJson() => {
@@ -264,16 +319,42 @@ class SavedTorrentRecord {
         'isPaused': isPaused,
         'addedAtMs': addedAtMs,
         'displayName': displayName,
+        'category': category,
+        'filePriorities':
+            filePriorities.map((k, v) => MapEntry(k.toString(), v)),
+        'infoHash': infoHash,
       };
 
-  factory SavedTorrentRecord.fromJson(Map<String, dynamic> json) =>
-      SavedTorrentRecord(
-        key: json['key'] as String,
-        magnetUri: json['magnetUri'] as String?,
-        torrentFilePath: json['torrentFilePath'] as String?,
-        savePath: (json['savePath'] as String?) ?? '',
-        isPaused: (json['isPaused'] as bool?) ?? false,
-        addedAtMs: (json['addedAtMs'] as int?) ?? 0,
-        displayName: json['displayName'] as String?,
-      );
+  factory SavedTorrentRecord.fromJson(Map<String, dynamic> json) {
+    final rawCategory = json['category'] as String?;
+    final category = (rawCategory != null && rawCategory.trim().isNotEmpty)
+        ? rawCategory.trim()
+        : 'Uncategorized';
+
+    final Map<int, int> priorities = {};
+    final rawPriorities = json['filePriorities'];
+    if (rawPriorities is Map) {
+      for (final entry in rawPriorities.entries) {
+        final index = int.tryParse(entry.key.toString());
+        final rawValue = entry.value;
+        final value = rawValue is num ? rawValue.toInt() : null;
+        if (index != null && value != null) {
+          priorities[index] = value;
+        }
+      }
+    }
+
+    return SavedTorrentRecord(
+      key: json['key'] as String,
+      magnetUri: json['magnetUri'] as String?,
+      torrentFilePath: json['torrentFilePath'] as String?,
+      savePath: (json['savePath'] as String?) ?? '',
+      isPaused: (json['isPaused'] as bool?) ?? false,
+      addedAtMs: (json['addedAtMs'] as int?) ?? 0,
+      displayName: json['displayName'] as String?,
+      category: category,
+      filePriorities: Map.unmodifiable(priorities),
+      infoHash: json['infoHash'] as String?,
+    );
+  }
 }

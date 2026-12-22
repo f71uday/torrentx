@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#131B26"/>
+      <stop offset="100%" stop-color="#090D12"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="50%" cy="48%" r="50%">
+      <stop offset="0%" stop-color="#00C8FF" stop-opacity="0.26"/>
+      <stop offset="55%" stop-color="#007CA8" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#090D12" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cyanBolt" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#84F3FF"/>
+      <stop offset="48%" stop-color="#00C8FF"/>
+      <stop offset="100%" stop-color="#007BA6"/>
+    </linearGradient>
+    <linearGradient id="emeraldArc" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2EA043"/>
+      <stop offset="100%" stop-color="#56D364"/>
+    </linearGradient>
+    <linearGradient id="leftArc" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00D9FF"/>
+      <stop offset="100%" stop-color="#0077A3"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="20" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="arcGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="10" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#ambient)"/>
+
+  <!-- Clean dual peer-exchange arcs with generous clearance around the bolt -->
+  <g fill="none" stroke-linecap="round" stroke-width="46" filter="url(#arcGlow)">
+    <!-- Lower-left cyan arc -->
+    <path d="M 244 468 A 272 272 0 0 0 420 768" stroke="url(#leftArc)"/>
+    <!-- Upper-right emerald arc -->
+    <path d="M 780 556 A 272 272 0 0 0 604 256" stroke="url(#emeraldArc)"/>
+  </g>
+
+  <!-- Crisp central Lightning-Download emblem -->
+  <g filter="url(#glow)">
+    <path d="M 548 228
+             L 372 528
+             L 488 528
+             L 462 796
+             L 652 468
+             L 532 468 Z"
+          fill="url(#cyanBolt)"/>
+  </g>
+</svg>

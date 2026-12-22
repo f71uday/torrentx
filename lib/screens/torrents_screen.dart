@@ -6,6 +6,7 @@ import '../core/constants.dart';
 import '../models/torrent_item.dart';
 import '../providers/settings_provider.dart';
 import '../providers/torrent_provider.dart';
+import '../utils/file_actions.dart';
 import '../widgets/add_torrent_sheet.dart';
 import '../widgets/speed_indicator.dart';
 import '../widgets/speed_limit_dialog.dart';
@@ -21,15 +22,45 @@ class TorrentsScreen extends StatefulWidget {
 
 class _TorrentsScreenState extends State<TorrentsScreen> {
   TorrentFilter _filter = TorrentFilter.all;
+  String _categoryFilter = 'All';
   TorrentSort _sort = TorrentSort.name;
   bool _sortAscending = true;
   bool _showSearch = false;
+  bool _selectionMode = false;
+  final Set<int> _selectedIds = {};
   final TextEditingController _searchController = TextEditingController();
 
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _enterSelectionMode([int? initialId]) {
+    setState(() {
+      _selectionMode = true;
+      _showSearch = false;
+      if (initialId != null) {
+        _selectedIds.add(initialId);
+      }
+    });
+  }
+
+  void _exitSelectionMode() {
+    setState(() {
+      _selectionMode = false;
+      _selectedIds.clear();
+    });
+  }
+
+  void _toggleSelection(int id) {
+    setState(() {
+      if (_selectedIds.contains(id)) {
+        _selectedIds.remove(id);
+      } else {
+        _selectedIds.add(id);
+      }
+    });
   }
 
   @override
@@ -40,133 +71,165 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
     return Consumer2<TorrentProvider, SettingsProvider>(
       builder: (context, provider, settingsProvider, _) {
         final allTorrents = provider.torrents;
+        final categories = <String>['All', ...provider.availableCategories];
+        final effectiveCategory =
+            categories.contains(_categoryFilter) ? _categoryFilter : 'All';
+        final confirmOnDelete = settingsProvider.settings.confirmOnDelete;
+
         final filtered = filterAndSortTorrents(
           allTorrents,
           filter: _filter,
           sort: _sort,
           ascending: _sortAscending,
           query: _searchController.text,
+          category: effectiveCategory,
+          categoriesById: provider.categoriesById,
         );
 
+        final activeSelectedIds =
+            _selectedIds.where((id) => allTorrents.containsKey(id)).toSet();
+        final filteredIds = filtered.map((e) => e.key).toSet();
+        final allFilteredSelected = filteredIds.isNotEmpty &&
+            filteredIds.every(activeSelectedIds.contains);
+
         return Scaffold(
-          appBar: AppBar(
-            title: _showSearch
-                ? TextField(
-                    controller: _searchController,
-                    autofocus: true,
-                    style: GoogleFonts.inter(
-                        fontSize: 15, color: tx.textPrimary),
-                    decoration: InputDecoration(
-                      hintText: 'Filter torrents…',
-                      isDense: true,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      filled: false,
-                      suffixIcon: IconButton(
-                        icon: Icon(Icons.close_rounded,
-                            size: 18, color: tx.textSecondary),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() => _showSearch = false);
-                        },
-                      ),
-                    ),
-                    onChanged: (_) => setState(() {}),
-                  )
-                : Text(
-                    AppStrings.appName,
-                    style: GoogleFonts.inter(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 22,
-                      color: cs.primary,
-                      letterSpacing: -0.5,
-                    ),
-                  ),
-            actions: [
-              if (!_showSearch && allTorrents.isNotEmpty) ...[
-                Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: Center(
-                    child: SpeedIndicator(
-                      downloadRate: provider.totalDownloadRate,
-                      uploadRate: provider.totalUploadRate,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => setState(() => _showSearch = true),
-                  icon: const Icon(Icons.search_rounded),
-                  tooltip: 'Filter list',
-                  color: tx.textSecondary,
-                ),
-              ],
-              IconButton(
-                onPressed: () => SpeedLimitDialog.show(context),
-                icon: const Icon(Icons.speed_rounded),
-                tooltip: 'Speed Limits',
-                color: tx.textSecondary,
-              ),
-              PopupMenuButton<String>(
-                icon: Icon(Icons.sort_rounded, color: tx.textSecondary),
-                tooltip: 'Sort',
-                itemBuilder: (_) => [
-                  for (final s in TorrentSort.values)
-                    PopupMenuItem(
-                      value: s.name,
-                      child: Row(
-                        children: [
-                          Icon(
-                            _sort == s
-                                ? (_sortAscending
-                                    ? Icons.arrow_upward_rounded
-                                    : Icons.arrow_downward_rounded)
-                                : Icons.circle_outlined,
-                            size: 16,
-                            color: _sort == s ? cs.primary : tx.textSecondary,
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            s.label,
-                            style: GoogleFonts.inter(
-                              fontSize: 13,
-                              fontWeight: _sort == s
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                              color: tx.textPrimary,
+          appBar: _selectionMode
+              ? _buildSelectionAppBar(
+                  context,
+                  provider: provider,
+                  activeSelectedIds: activeSelectedIds,
+                  filteredIds: filteredIds,
+                  allFilteredSelected: allFilteredSelected,
+                  confirmOnDelete: confirmOnDelete,
+                )
+              : AppBar(
+                  title: _showSearch
+                      ? TextField(
+                          controller: _searchController,
+                          autofocus: true,
+                          style: GoogleFonts.inter(
+                              fontSize: 15, color: tx.textPrimary),
+                          decoration: InputDecoration(
+                            hintText: 'Filter torrents…',
+                            isDense: true,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            filled: false,
+                            suffixIcon: IconButton(
+                              icon: Icon(Icons.close_rounded,
+                                  size: 18, color: tx.textSecondary),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _showSearch = false);
+                              },
                             ),
                           ),
-                        ],
+                          onChanged: (_) => setState(() {}),
+                        )
+                      : Text(
+                          AppStrings.appName,
+                          style: GoogleFonts.inter(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 22,
+                            color: cs.primary,
+                            letterSpacing: -0.5,
+                          ),
+                        ),
+                  actions: [
+                    if (!_showSearch && allTorrents.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Center(
+                          child: SpeedIndicator(
+                            downloadRate: provider.totalDownloadRate,
+                            uploadRate: provider.totalUploadRate,
+                          ),
+                        ),
                       ),
+                      IconButton(
+                        onPressed: () => setState(() => _showSearch = true),
+                        icon: const Icon(Icons.search_rounded),
+                        tooltip: 'Filter list',
+                        color: tx.textSecondary,
+                      ),
+                      IconButton(
+                        onPressed: () => _enterSelectionMode(),
+                        icon: const Icon(Icons.checklist_rounded),
+                        tooltip: 'Select Multiple',
+                        color: tx.textSecondary,
+                      ),
+                    ],
+                    IconButton(
+                      onPressed: () => SpeedLimitDialog.show(context),
+                      icon: const Icon(Icons.speed_rounded),
+                      tooltip: 'Speed Limits',
+                      color: tx.textSecondary,
                     ),
-                ],
-                onSelected: (val) {
-                  final next = TorrentSort.values.firstWhere(
-                    (s) => s.name == val,
-                    orElse: () => TorrentSort.name,
-                  );
-                  setState(() {
-                    if (_sort == next) {
-                      _sortAscending = !_sortAscending;
-                    } else {
-                      _sort = next;
-                      _sortAscending = next == TorrentSort.name;
-                    }
-                  });
-                },
-              ),
-              PopupMenuButton<String>(
-                icon: Icon(Icons.more_vert_rounded, color: tx.textSecondary),
-                itemBuilder: (_) => [
-                  _menuItem(context, 'Pause All', Icons.pause_rounded),
-                  _menuItem(context, 'Resume All', Icons.play_arrow_rounded),
-                  _menuItem(context, 'Remove All Completed',
-                      Icons.cleaning_services_rounded),
-                ],
-                onSelected: (val) => _handleMenuAction(val, provider),
-              ),
-            ],
-          ),
+                    PopupMenuButton<String>(
+                      icon: Icon(Icons.sort_rounded, color: tx.textSecondary),
+                      tooltip: 'Sort',
+                      itemBuilder: (_) => [
+                        for (final s in TorrentSort.values)
+                          PopupMenuItem(
+                            value: s.name,
+                            child: Row(
+                              children: [
+                                Icon(
+                                  _sort == s
+                                      ? (_sortAscending
+                                          ? Icons.arrow_upward_rounded
+                                          : Icons.arrow_downward_rounded)
+                                      : Icons.circle_outlined,
+                                  size: 16,
+                                  color: _sort == s
+                                      ? cs.primary
+                                      : tx.textSecondary,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  s.label,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    fontWeight: _sort == s
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                    color: tx.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                      onSelected: (val) {
+                        final next = TorrentSort.values.firstWhere(
+                          (s) => s.name == val,
+                          orElse: () => TorrentSort.name,
+                        );
+                        setState(() {
+                          if (_sort == next) {
+                            _sortAscending = !_sortAscending;
+                          } else {
+                            _sort = next;
+                            _sortAscending = next == TorrentSort.name;
+                          }
+                        });
+                      },
+                    ),
+                    PopupMenuButton<String>(
+                      icon:
+                          Icon(Icons.more_vert_rounded, color: tx.textSecondary),
+                      itemBuilder: (_) => [
+                        _menuItem(context, 'Pause All', Icons.pause_rounded),
+                        _menuItem(
+                            context, 'Resume All', Icons.play_arrow_rounded),
+                        _menuItem(context, 'Remove All Completed',
+                            Icons.cleaning_services_rounded),
+                      ],
+                      onSelected: (val) => _handleMenuAction(val, provider),
+                    ),
+                  ],
+                ),
           body: Column(
             children: [
               // Wi-Fi only restriction banner
@@ -179,8 +242,8 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
                   decoration: BoxDecoration(
                     color: tx.checking.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                        color: tx.checking.withValues(alpha: 0.4)),
+                    border:
+                        Border.all(color: tx.checking.withValues(alpha: 0.4)),
                   ),
                   child: Row(
                     children: [
@@ -203,13 +266,13 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
               // Stats bar
               if (allTorrents.isNotEmpty) _StatsBar(provider: provider),
 
-              // Filter chips
+              // Status filter chips
               if (allTorrents.isNotEmpty)
                 SizedBox(
-                  height: 44,
+                  height: 42,
                   child: ListView.separated(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
                     scrollDirection: Axis.horizontal,
                     itemCount: TorrentFilter.values.length,
                     separatorBuilder: (_, __) => const SizedBox(width: 8),
@@ -220,6 +283,38 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
                         label: Text(f.label),
                         selected: selected,
                         onSelected: (_) => setState(() => _filter = f),
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                      );
+                    },
+                  ),
+                ),
+
+              // Category filter chips
+              if (allTorrents.isNotEmpty)
+                SizedBox(
+                  height: 40,
+                  child: ListView.separated(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: categories.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (_, i) {
+                      final cat = categories[i];
+                      final selected = effectiveCategory == cat;
+                      return ChoiceChip(
+                        avatar: cat == 'All'
+                            ? null
+                            : Icon(
+                                Icons.label_outline_rounded,
+                                size: 14,
+                                color: selected ? cs.primary : tx.textSecondary,
+                              ),
+                        label: Text(cat),
+                        selected: selected,
+                        onSelected: (_) =>
+                            setState(() => _categoryFilter = cat),
                         showCheckmark: false,
                         visualDensity: VisualDensity.compact,
                       );
@@ -246,22 +341,39 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
                             itemCount: filtered.length,
                             itemBuilder: (context, index) {
                               final entry = filtered[index];
+                              final id = entry.key;
+                              final info = entry.value;
                               return TorrentCard(
-                                torrentId: entry.key,
-                                info: entry.value,
-                                onTap: () => _openDetail(context, entry.key),
+                                torrentId: id,
+                                info: info,
+                                category: provider.categoryFor(id),
+                                selectionMode: _selectionMode,
+                                selected: activeSelectedIds.contains(id),
+                                onSelectToggle: () => _toggleSelection(id),
+                                onTap: () => _openDetail(context, id),
                                 onLongPress: () => _showContextMenu(
                                   context,
-                                  entry.key,
-                                  entry.value,
+                                  id,
+                                  info,
                                   provider,
-                                  settingsProvider.settings.confirmOnDelete,
+                                  confirmOnDelete,
                                 ),
                                 onTogglePause: () {
-                                  if (entry.value.isPaused) {
-                                    provider.resumeTorrent(entry.key);
+                                  if (info.isPaused) {
+                                    provider.resumeTorrent(id);
                                   } else {
-                                    provider.pauseTorrent(entry.key);
+                                    provider.pauseTorrent(id);
+                                  }
+                                },
+                                onSwipeRemove: () {
+                                  if (confirmOnDelete) {
+                                    _showRemoveDialog(
+                                        context, id, info, provider);
+                                  } else {
+                                    provider.removeTorrent(
+                                      id,
+                                      deleteFiles: false,
+                                    );
                                   }
                                 },
                               );
@@ -270,16 +382,115 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
               ),
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: () => AddTorrentSheet.show(context),
-            icon: const Icon(Icons.add_rounded),
-            label: Text(
-              AppStrings.addTorrent,
-              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-            ),
-          ),
+          floatingActionButton: _selectionMode
+              ? null
+              : FloatingActionButton.extended(
+                  onPressed: () => AddTorrentSheet.show(context),
+                  icon: const Icon(Icons.add_rounded),
+                  label: Text(
+                    AppStrings.addTorrent,
+                    style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+                  ),
+                ),
         );
       },
+    );
+  }
+
+  PreferredSizeWidget _buildSelectionAppBar(
+    BuildContext context, {
+    required TorrentProvider provider,
+    required Set<int> activeSelectedIds,
+    required Set<int> filteredIds,
+    required bool allFilteredSelected,
+    required bool confirmOnDelete,
+  }) {
+    final tx = context.tx;
+    final hasSelection = activeSelectedIds.isNotEmpty;
+
+    return AppBar(
+      leading: IconButton(
+        icon: const Icon(Icons.close_rounded),
+        tooltip: 'Exit selection mode',
+        onPressed: _exitSelectionMode,
+      ),
+      title: Text(
+        '${activeSelectedIds.length} selected',
+        style: GoogleFonts.inter(
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          color: tx.textPrimary,
+        ),
+      ),
+      actions: [
+        IconButton(
+          tooltip: allFilteredSelected ? 'Clear selection' : 'Select all',
+          icon: Icon(
+            allFilteredSelected
+                ? Icons.deselect_rounded
+                : Icons.select_all_rounded,
+          ),
+          onPressed: () {
+            setState(() {
+              if (allFilteredSelected) {
+                _selectedIds.removeAll(filteredIds);
+              } else {
+                _selectedIds.addAll(filteredIds);
+              }
+            });
+          },
+        ),
+        IconButton(
+          tooltip: 'Pause selected',
+          icon: const Icon(Icons.pause_rounded),
+          onPressed: hasSelection
+              ? () {
+                  provider.pauseMany(activeSelectedIds);
+                  _exitSelectionMode();
+                }
+              : null,
+        ),
+        IconButton(
+          tooltip: 'Resume selected',
+          icon: const Icon(Icons.play_arrow_rounded),
+          onPressed: hasSelection
+              ? () {
+                  provider.resumeMany(activeSelectedIds);
+                  _exitSelectionMode();
+                }
+              : null,
+        ),
+        IconButton(
+          tooltip: 'Change category',
+          icon: const Icon(Icons.label_outline_rounded),
+          onPressed: hasSelection
+              ? () => _showBatchCategoryDialog(
+                    context,
+                    activeSelectedIds,
+                    provider,
+                  )
+              : null,
+        ),
+        IconButton(
+          tooltip: 'Remove selected',
+          icon: Icon(Icons.delete_outline_rounded,
+              color: hasSelection ? tx.error : null),
+          onPressed: hasSelection
+              ? () {
+                  if (confirmOnDelete) {
+                    _showBatchRemoveDialog(
+                      context,
+                      activeSelectedIds,
+                      provider,
+                    );
+                  } else {
+                    provider.removeMany(activeSelectedIds, deleteFiles: false);
+                    _exitSelectionMode();
+                  }
+                }
+              : null,
+        ),
+      ],
     );
   }
 
@@ -325,23 +536,70 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
     bool confirmOnDelete,
   ) {
     final isPaused = info.isPaused;
+    final rawMagnet = provider.magnetUriFor(id);
+    final magnetUri =
+        (rawMagnet != null && rawMagnet.isNotEmpty) ? rawMagnet : null;
+    final category = provider.categoryFor(id);
+    final hasSavePath = info.savePath.isNotEmpty;
 
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (_) => _TorrentContextMenu(
+      builder: (sheetContext) => _TorrentContextMenu(
         info: info,
         isPaused: isPaused,
+        category: category,
+        hasMagnet: magnetUri != null,
+        hasSavePath: hasSavePath,
         onPauseResume: () {
-          Navigator.pop(context);
+          Navigator.pop(sheetContext);
           isPaused ? provider.resumeTorrent(id) : provider.pauseTorrent(id);
         },
         onRecheck: () {
-          Navigator.pop(context);
+          Navigator.pop(sheetContext);
           provider.recheckTorrent(id);
         },
+        onChangeCategory: () {
+          Navigator.pop(sheetContext);
+          _showSingleCategoryDialog(context, id, category, provider);
+        },
+        onCopyMagnet: magnetUri == null
+            ? null
+            : () async {
+                Navigator.pop(sheetContext);
+                await FileActions.copyText(magnetUri);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Magnet link copied')),
+                  );
+                }
+              },
+        onShareMagnet: magnetUri == null
+            ? null
+            : () async {
+                Navigator.pop(sheetContext);
+                await FileActions.shareMagnet(
+                  magnetUri,
+                  subject: info.displayName,
+                );
+              },
+        onOpenFolder: hasSavePath
+            ? () async {
+                Navigator.pop(sheetContext);
+                final err = await FileActions.openFolder(info.savePath);
+                if (err != null && context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(err)),
+                  );
+                }
+              }
+            : null,
+        onSelectMultiple: () {
+          Navigator.pop(sheetContext);
+          _enterSelectionMode(id);
+        },
         onRemove: () {
-          Navigator.pop(context);
+          Navigator.pop(sheetContext);
           if (confirmOnDelete) {
             _showRemoveDialog(context, id, info, provider);
           } else {
@@ -349,11 +607,49 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
           }
         },
         onDetails: () {
-          Navigator.pop(context);
+          Navigator.pop(sheetContext);
           _openDetail(context, id);
         },
       ),
     );
+  }
+
+  Future<void> _showSingleCategoryDialog(
+    BuildContext context,
+    int id,
+    String currentCategory,
+    TorrentProvider provider,
+  ) async {
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (_) => _CategoryPickerDialog(
+        title: 'Change Category',
+        availableCategories: provider.availableCategories,
+        currentCategory: currentCategory,
+      ),
+    );
+    if (chosen != null && chosen.trim().isNotEmpty) {
+      provider.setCategory(id, chosen.trim());
+    }
+  }
+
+  Future<void> _showBatchCategoryDialog(
+    BuildContext context,
+    Set<int> ids,
+    TorrentProvider provider,
+  ) async {
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (_) => _CategoryPickerDialog(
+        title: 'Set Category (${ids.length})',
+        availableCategories: provider.availableCategories,
+        currentCategory: '',
+      ),
+    );
+    if (chosen != null && chosen.trim().isNotEmpty) {
+      provider.setCategoryForMany(ids, chosen.trim());
+      if (mounted) _exitSelectionMode();
+    }
   }
 
   void _showRemoveDialog(
@@ -365,7 +661,7 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
     final tx = context.tx;
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text('Remove Torrent',
             style: GoogleFonts.inter(
                 fontWeight: FontWeight.w700, color: tx.textPrimary)),
@@ -375,13 +671,13 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: Text('Cancel',
                 style: GoogleFonts.inter(color: tx.textSecondary)),
           ),
           TextButton(
             onPressed: () {
-              Navigator.pop(context);
+              Navigator.pop(dialogContext);
               provider.removeTorrent(id, deleteFiles: false);
             },
             child: Text('Remove Only',
@@ -389,7 +685,7 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
           ),
           FilledButton(
             onPressed: () {
-              Navigator.pop(context);
+              Navigator.pop(dialogContext);
               provider.removeTorrent(id, deleteFiles: true);
             },
             style: FilledButton.styleFrom(backgroundColor: tx.error),
@@ -399,6 +695,169 @@ class _TorrentsScreenState extends State<TorrentsScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  void _showBatchRemoveDialog(
+    BuildContext context,
+    Set<int> ids,
+    TorrentProvider provider,
+  ) {
+    final tx = context.tx;
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Remove ${ids.length} Torrents',
+            style: GoogleFonts.inter(
+                fontWeight: FontWeight.w700, color: tx.textPrimary)),
+        content: Text(
+          'How would you like to remove the selected torrents?',
+          style: GoogleFonts.inter(fontSize: 14, color: tx.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text('Cancel',
+                style: GoogleFonts.inter(color: tx.textSecondary)),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              provider.removeMany(ids, deleteFiles: false);
+              if (mounted) _exitSelectionMode();
+            },
+            child: Text('Remove Only',
+                style: GoogleFonts.inter(color: tx.paused)),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              provider.removeMany(ids, deleteFiles: true);
+              if (mounted) _exitSelectionMode();
+            },
+            style: FilledButton.styleFrom(backgroundColor: tx.error),
+            child: Text('Remove & Delete Files',
+                style: GoogleFonts.inter(
+                    fontWeight: FontWeight.w600, color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CategoryPickerDialog extends StatefulWidget {
+  final String title;
+  final List<String> availableCategories;
+  final String currentCategory;
+
+  const _CategoryPickerDialog({
+    required this.title,
+    required this.availableCategories,
+    required this.currentCategory,
+  });
+
+  @override
+  State<_CategoryPickerDialog> createState() => _CategoryPickerDialogState();
+}
+
+class _CategoryPickerDialogState extends State<_CategoryPickerDialog> {
+  final TextEditingController _customController = TextEditingController();
+
+  @override
+  void dispose() {
+    _customController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tx = context.tx;
+    final cs = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Text(
+        widget.title,
+        style: GoogleFonts.inter(
+          fontWeight: FontWeight.w700,
+          color: tx.textPrimary,
+        ),
+      ),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final cat in widget.availableCategories)
+                ListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  leading: Icon(
+                    cat == widget.currentCategory
+                        ? Icons.check_circle_rounded
+                        : Icons.label_outline_rounded,
+                    color: cat == widget.currentCategory
+                        ? cs.primary
+                        : tx.textSecondary,
+                    size: 20,
+                  ),
+                  title: Text(
+                    cat,
+                    style: GoogleFonts.inter(
+                      fontSize: 14,
+                      fontWeight: cat == widget.currentCategory
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                      color: tx.textPrimary,
+                    ),
+                  ),
+                  onTap: () => Navigator.pop(context, cat),
+                ),
+              const SizedBox(height: 8),
+              Divider(color: tx.border, height: 1),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _customController,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        hintText: 'Custom category…',
+                        isDense: true,
+                      ),
+                      onSubmitted: (val) {
+                        final trimmed = val.trim();
+                        if (trimmed.isNotEmpty) {
+                          Navigator.pop(context, trimmed);
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () {
+                      final trimmed = _customController.text.trim();
+                      if (trimmed.isNotEmpty) {
+                        Navigator.pop(context, trimmed);
+                      }
+                    },
+                    child: const Text('Set'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('Cancel',
+              style: GoogleFonts.inter(color: tx.textSecondary)),
+        ),
+      ],
     );
   }
 }
@@ -512,16 +971,32 @@ class _StatItem extends StatelessWidget {
 class _TorrentContextMenu extends StatelessWidget {
   final TorrentInfo info;
   final bool isPaused;
+  final String category;
+  final bool hasMagnet;
+  final bool hasSavePath;
   final VoidCallback onPauseResume;
   final VoidCallback onRecheck;
+  final VoidCallback onChangeCategory;
+  final VoidCallback? onCopyMagnet;
+  final VoidCallback? onShareMagnet;
+  final VoidCallback? onOpenFolder;
+  final VoidCallback onSelectMultiple;
   final VoidCallback onRemove;
   final VoidCallback onDetails;
 
   const _TorrentContextMenu({
     required this.info,
     required this.isPaused,
+    required this.category,
+    required this.hasMagnet,
+    required this.hasSavePath,
     required this.onPauseResume,
     required this.onRecheck,
+    required this.onChangeCategory,
+    this.onCopyMagnet,
+    this.onShareMagnet,
+    this.onOpenFolder,
+    required this.onSelectMultiple,
     required this.onRemove,
     required this.onDetails,
   });
@@ -537,61 +1012,98 @@ class _TorrentContextMenu extends StatelessWidget {
         border: Border(top: BorderSide(color: tx.border)),
       ),
       child: SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: tx.border,
-                  borderRadius: BorderRadius.circular(4),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: tx.border,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
                 ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-              child: Text(
-                info.displayName,
-                style: GoogleFonts.inter(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+                child: Text(
+                  info.displayName,
+                  style: GoogleFonts.inter(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: tx.textPrimary,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              Divider(color: tx.border, height: 1),
+              _ContextAction(
+                icon:
+                    isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                label: isPaused ? 'Resume' : 'Pause',
+                color: isPaused ? tx.seeding : tx.paused,
+                onTap: onPauseResume,
+              ),
+              _ContextAction(
+                icon: Icons.verified_outlined,
+                label: 'Recheck Integrity',
+                color: tx.checking,
+                onTap: onRecheck,
+              ),
+              _ContextAction(
+                icon: Icons.label_outline_rounded,
+                label: 'Change Category ($category)',
+                color: cs.primary,
+                onTap: onChangeCategory,
+              ),
+              if (hasMagnet && onCopyMagnet != null)
+                _ContextAction(
+                  icon: Icons.content_copy_rounded,
+                  label: 'Copy Magnet',
                   color: tx.textPrimary,
+                  onTap: onCopyMagnet!,
                 ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
+              if (hasMagnet && onShareMagnet != null)
+                _ContextAction(
+                  icon: Icons.share_rounded,
+                  label: 'Share Magnet',
+                  color: tx.textPrimary,
+                  onTap: onShareMagnet!,
+                ),
+              if (hasSavePath && onOpenFolder != null)
+                _ContextAction(
+                  icon: Icons.folder_open_rounded,
+                  label: 'Open Folder',
+                  color: tx.textPrimary,
+                  onTap: onOpenFolder!,
+                ),
+              _ContextAction(
+                icon: Icons.checklist_rounded,
+                label: 'Select Multiple',
+                color: cs.primary,
+                onTap: onSelectMultiple,
               ),
-            ),
-            Divider(color: tx.border, height: 1),
-            _ContextAction(
-              icon: isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-              label: isPaused ? 'Resume' : 'Pause',
-              color: isPaused ? tx.seeding : tx.paused,
-              onTap: onPauseResume,
-            ),
-            _ContextAction(
-              icon: Icons.verified_outlined,
-              label: 'Recheck Integrity',
-              color: tx.checking,
-              onTap: onRecheck,
-            ),
-            _ContextAction(
-              icon: Icons.info_outline_rounded,
-              label: 'Details',
-              color: cs.primary,
-              onTap: onDetails,
-            ),
-            _ContextAction(
-              icon: Icons.delete_outline_rounded,
-              label: 'Remove',
-              color: tx.error,
-              onTap: onRemove,
-            ),
-            const SizedBox(height: 8),
-          ],
+              _ContextAction(
+                icon: Icons.info_outline_rounded,
+                label: 'Details',
+                color: cs.primary,
+                onTap: onDetails,
+              ),
+              _ContextAction(
+                icon: Icons.delete_outline_rounded,
+                label: 'Remove',
+                color: tx.error,
+                onTap: onRemove,
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );

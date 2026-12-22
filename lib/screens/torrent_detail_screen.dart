@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:libtorrent_flutter/libtorrent_flutter.dart';
@@ -7,9 +9,28 @@ import '../models/app_settings.dart';
 import '../models/torrent_item.dart';
 import '../providers/settings_provider.dart';
 import '../providers/torrent_provider.dart';
+import '../utils/file_actions.dart';
 import '../utils/formatter.dart';
 import '../widgets/progress_bar.dart';
 import 'video_player_screen.dart';
+
+String _joinFilePath(String savePath, String fileName) {
+  final sep = Platform.pathSeparator;
+  final cleanBase = savePath.replaceAll(RegExp(r'[/\\]+$'), '');
+  final cleanRel =
+      fileName.replaceAll(RegExp(r'^[/\\]+'), '').replaceAll(RegExp(r'[/\\]'), sep);
+  if (cleanBase.isEmpty) return cleanRel;
+  if (cleanRel.isEmpty) return cleanBase;
+  return '$cleanBase$sep$cleanRel';
+}
+
+bool _fileExistsSafe(String path) {
+  try {
+    return File(path).existsSync();
+  } catch (_) {
+    return false;
+  }
+}
 
 class TorrentDetailScreen extends StatefulWidget {
   final int torrentId;
@@ -81,7 +102,8 @@ class _TorrentDetailScreenState extends State<TorrentDetailScreen>
               if (action == 'recheck') {
                 provider.recheckTorrent(widget.torrentId);
               } else if (action == 'remove') {
-                _confirmRemove(context, provider, info, settings.confirmOnDelete);
+                _confirmRemove(
+                    context, provider, info, settings.confirmOnDelete);
               }
             },
             itemBuilder: (_) => [
@@ -116,7 +138,11 @@ class _TorrentDetailScreenState extends State<TorrentDetailScreen>
             child: TabBarView(
               controller: _tabController,
               children: [
-                _InfoTab(info: info),
+                _InfoTab(
+                  torrentId: widget.torrentId,
+                  info: info,
+                  provider: provider,
+                ),
                 _FilesTab(torrentId: widget.torrentId, provider: provider),
                 _PeersTab(info: info, settings: settings, provider: provider),
                 _TrackersTab(info: info, settings: settings),
@@ -142,7 +168,7 @@ class _TorrentDetailScreenState extends State<TorrentDetailScreen>
     final tx = context.tx;
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text('Remove Torrent',
             style: GoogleFonts.inter(
                 fontWeight: FontWeight.w700, color: tx.textPrimary)),
@@ -152,13 +178,13 @@ class _TorrentDetailScreenState extends State<TorrentDetailScreen>
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: Text('Cancel',
                 style: GoogleFonts.inter(color: tx.textSecondary)),
           ),
           TextButton(
             onPressed: () {
-              Navigator.pop(context);
+              Navigator.pop(dialogContext);
               provider.removeTorrent(widget.torrentId, deleteFiles: false);
               Navigator.of(context).pop();
             },
@@ -167,7 +193,7 @@ class _TorrentDetailScreenState extends State<TorrentDetailScreen>
           ),
           FilledButton(
             onPressed: () {
-              Navigator.pop(context);
+              Navigator.pop(dialogContext);
               provider.removeTorrent(widget.torrentId, deleteFiles: true);
               Navigator.of(context).pop();
             },
@@ -339,16 +365,78 @@ class _SpeedBadge extends StatelessWidget {
 // ── Info Tab ──────────────────────────────────────────────────────────────────
 
 class _InfoTab extends StatelessWidget {
+  final int torrentId;
   final TorrentInfo info;
-  const _InfoTab({required this.info});
+  final TorrentProvider provider;
+
+  const _InfoTab({
+    required this.torrentId,
+    required this.info,
+    required this.provider,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final rawMagnet = provider.magnetUriFor(torrentId);
+    final magnetUri =
+        (rawMagnet != null && rawMagnet.isNotEmpty) ? rawMagnet : null;
+    final category = provider.categoryFor(torrentId);
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.label_outline_rounded, size: 16),
+              label: Text(category),
+              onPressed: () => _pickCategory(context, category),
+            ),
+            if (magnetUri != null) ...[
+              ActionChip(
+                avatar: const Icon(Icons.content_copy_rounded, size: 16),
+                label: const Text('Copy Magnet'),
+                onPressed: () async {
+                  await FileActions.copyText(magnetUri);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Magnet link copied')),
+                    );
+                  }
+                },
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.share_rounded, size: 16),
+                label: const Text('Share Magnet'),
+                onPressed: () async {
+                  await FileActions.shareMagnet(
+                    magnetUri,
+                    subject: info.displayName,
+                  );
+                },
+              ),
+            ],
+            if (info.savePath.isNotEmpty)
+              ActionChip(
+                avatar: const Icon(Icons.folder_open_rounded, size: 16),
+                label: const Text('Open Folder'),
+                onPressed: () async {
+                  final err = await FileActions.openFolder(info.savePath);
+                  if (err != null && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(err)),
+                    );
+                  }
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
         _InfoCard(title: 'Torrent Details', items: [
           _InfoItem('Name', info.displayName),
+          _InfoItem('Category', category),
           _InfoItem('Size', info.formattedSize),
           _InfoItem('Downloaded', info.formattedDownloaded),
           _InfoItem('Uploaded', info.formattedUploaded),
@@ -367,6 +455,132 @@ class _InfoTab extends StatelessWidget {
           _InfoItem('Seeds Connected', '${info.numSeeds}'),
           _InfoItem('Peers Connected', '${info.numPeers}'),
         ]),
+      ],
+    );
+  }
+
+  Future<void> _pickCategory(BuildContext context, String current) async {
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (_) => _DetailCategoryDialog(
+        availableCategories: provider.availableCategories,
+        currentCategory: current,
+      ),
+    );
+    if (chosen != null && chosen.trim().isNotEmpty) {
+      provider.setCategory(torrentId, chosen.trim());
+    }
+  }
+}
+
+class _DetailCategoryDialog extends StatefulWidget {
+  final List<String> availableCategories;
+  final String currentCategory;
+
+  const _DetailCategoryDialog({
+    required this.availableCategories,
+    required this.currentCategory,
+  });
+
+  @override
+  State<_DetailCategoryDialog> createState() => _DetailCategoryDialogState();
+}
+
+class _DetailCategoryDialogState extends State<_DetailCategoryDialog> {
+  final TextEditingController _customController = TextEditingController();
+
+  @override
+  void dispose() {
+    _customController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tx = context.tx;
+    final cs = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Text(
+        'Change Category',
+        style: GoogleFonts.inter(
+          fontWeight: FontWeight.w700,
+          color: tx.textPrimary,
+        ),
+      ),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final cat in widget.availableCategories)
+                ListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  leading: Icon(
+                    cat == widget.currentCategory
+                        ? Icons.check_circle_rounded
+                        : Icons.label_outline_rounded,
+                    color: cat == widget.currentCategory
+                        ? cs.primary
+                        : tx.textSecondary,
+                    size: 20,
+                  ),
+                  title: Text(
+                    cat,
+                    style: GoogleFonts.inter(
+                      fontSize: 14,
+                      fontWeight: cat == widget.currentCategory
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                      color: tx.textPrimary,
+                    ),
+                  ),
+                  onTap: () => Navigator.pop(context, cat),
+                ),
+              const SizedBox(height: 8),
+              Divider(color: tx.border, height: 1),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _customController,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        hintText: 'Custom category…',
+                        isDense: true,
+                      ),
+                      onSubmitted: (val) {
+                        final trimmed = val.trim();
+                        if (trimmed.isNotEmpty) {
+                          Navigator.pop(context, trimmed);
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () {
+                      final trimmed = _customController.text.trim();
+                      if (trimmed.isNotEmpty) {
+                        Navigator.pop(context, trimmed);
+                      }
+                    },
+                    child: const Text('Set'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('Cancel',
+              style: GoogleFonts.inter(color: tx.textSecondary)),
+        ),
       ],
     );
   }
@@ -480,6 +694,30 @@ class _FilesTabState extends State<_FilesTab> {
   final Map<int, int> _priorities = {};
 
   @override
+  void initState() {
+    super.initState();
+    _priorities.addAll(widget.provider.filePrioritiesFor(widget.torrentId));
+  }
+
+  @override
+  void didUpdateWidget(covariant _FilesTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.torrentId != widget.torrentId) {
+      _priorities
+        ..clear()
+        ..addAll(widget.provider.filePrioritiesFor(widget.torrentId));
+    }
+  }
+
+  void _savePriorities(int fileCount) {
+    widget.provider.setFilePriorityMap(
+      widget.torrentId,
+      Map<int, int>.from(_priorities),
+      fileCount,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final tx = context.tx;
     final cs = Theme.of(context).colorScheme;
@@ -507,64 +745,165 @@ class _FilesTabState extends State<_FilesTab> {
       );
     }
 
-    // Initialize default priorities (4 = normal) for any newly seen index
+    // Seed any newly seen file index from persisted priorities (default normal)
+    final saved = widget.provider.filePrioritiesFor(widget.torrentId);
     for (final f in files) {
-      _priorities.putIfAbsent(f.index, () => 4);
+      _priorities.putIfAbsent(
+        f.index,
+        () => saved[f.index] ?? FilePriority.normal,
+      );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.all(12),
-      itemCount: files.length,
-      separatorBuilder: (_, __) => Divider(color: tx.border, height: 1),
-      itemBuilder: (context, index) {
-        final file = files[index];
-        final enabled = (_priorities[file.index] ?? 4) > 0;
-        return _FileListItem(
-          file: file,
-          enabled: enabled,
-          onToggleEnabled: (value) {
-            setState(() {
-              _priorities[file.index] = value ? 4 : 0;
-            });
-            final list = files
-                .map((f) => _priorities[f.index] ?? 4)
-                .toList(growable: false);
-            widget.provider.setFilePriorities(widget.torrentId, list);
-          },
-          onStream: file.isStreamable
-              ? () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => VideoPlayerScreen(
-                        torrentId: widget.torrentId,
-                        fileIndex: file.index,
-                        title: file.name.split('/').last,
-                      ),
-                    ),
-                  )
-              : null,
-        );
-      },
+    final selectedCount = files
+        .where((f) => (_priorities[f.index] ?? FilePriority.normal) > FilePriority.skip)
+        .length;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: Row(
+            children: [
+              Text(
+                '$selectedCount / ${files.length} selected',
+                style: GoogleFonts.inter(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: tx.textSecondary,
+                ),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: selectedCount == files.length
+                    ? null
+                    : () {
+                        setState(() {
+                          for (final f in files) {
+                            final cur =
+                                _priorities[f.index] ?? FilePriority.normal;
+                            if (cur == FilePriority.skip) {
+                              _priorities[f.index] = FilePriority.normal;
+                            }
+                          }
+                        });
+                        _savePriorities(files.length);
+                      },
+                child: const Text('Select All'),
+              ),
+              TextButton(
+                onPressed: selectedCount == 0
+                    ? null
+                    : () {
+                        setState(() {
+                          for (final f in files) {
+                            _priorities[f.index] = FilePriority.skip;
+                          }
+                        });
+                        _savePriorities(files.length);
+                      },
+                child: const Text('Deselect All'),
+              ),
+            ],
+          ),
+        ),
+        Divider(color: tx.border, height: 1),
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.all(12),
+            itemCount: files.length,
+            separatorBuilder: (_, __) => Divider(color: tx.border, height: 1),
+            itemBuilder: (context, index) {
+              final file = files[index];
+              final priority = _priorities[file.index] ?? FilePriority.normal;
+              VoidCallback? onOpenFile;
+              if (info.savePath.isNotEmpty) {
+                final candidate = _joinFilePath(info.savePath, file.name);
+                if (info.progress >= 1.0 || _fileExistsSafe(candidate)) {
+                  onOpenFile = () async {
+                    final err = await FileActions.openFile(candidate);
+                    if (err != null && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(err)),
+                      );
+                    }
+                  };
+                }
+              }
+
+              return _FileListItem(
+                file: file,
+                priority: priority,
+                onToggleEnabled: (value) {
+                  setState(() {
+                    _priorities[file.index] =
+                        value ? FilePriority.normal : FilePriority.skip;
+                  });
+                  _savePriorities(files.length);
+                },
+                onPriorityChanged: (nextPriority) {
+                  setState(() {
+                    _priorities[file.index] = nextPriority;
+                  });
+                  _savePriorities(files.length);
+                },
+                onOpenFile: onOpenFile,
+                onStream: file.isStreamable
+                    ? () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => VideoPlayerScreen(
+                              torrentId: widget.torrentId,
+                              fileIndex: file.index,
+                              title: file.name.split('/').last,
+                            ),
+                          ),
+                        )
+                    : null,
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }
 
 class _FileListItem extends StatelessWidget {
   final FileInfo file;
-  final bool enabled;
+  final int priority;
   final ValueChanged<bool> onToggleEnabled;
+  final ValueChanged<int> onPriorityChanged;
+  final VoidCallback? onOpenFile;
   final VoidCallback? onStream;
 
   const _FileListItem({
     required this.file,
-    required this.enabled,
+    required this.priority,
     required this.onToggleEnabled,
+    required this.onPriorityChanged,
+    this.onOpenFile,
     this.onStream,
   });
+
+  Color _priorityColor(TxColors tx, ColorScheme cs) {
+    switch (priority) {
+      case FilePriority.skip:
+        return tx.textMuted;
+      case FilePriority.low:
+        return tx.checking;
+      case FilePriority.high:
+        return tx.seeding;
+      case FilePriority.normal:
+      default:
+        return cs.primary;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final tx = context.tx;
     final cs = Theme.of(context).colorScheme;
+    final enabled = priority > FilePriority.skip;
+    final pColor = _priorityColor(tx, cs);
     final ext = file.name.contains('.')
         ? file.name.split('.').last.toLowerCase()
         : '';
@@ -579,8 +918,8 @@ class _FileListItem extends StatelessWidget {
             visualDensity: VisualDensity.compact,
           ),
           Container(
-            width: 38,
-            height: 38,
+            width: 36,
+            height: 36,
             decoration: BoxDecoration(
               color: cs.primary.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(8),
@@ -612,12 +951,76 @@ class _FileListItem extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(width: 4),
+          PopupMenuButton<int>(
+            tooltip: 'File priority',
+            onSelected: onPriorityChanged,
+            itemBuilder: (_) => [
+              for (final p in FilePriority.all)
+                PopupMenuItem<int>(
+                  value: p,
+                  child: Row(
+                    children: [
+                      Icon(
+                        p == priority
+                            ? Icons.check_rounded
+                            : Icons.circle_outlined,
+                        size: 16,
+                        color: p == priority ? cs.primary : tx.textSecondary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        FilePriority.label(p),
+                        style: GoogleFonts.inter(
+                          fontSize: 13,
+                          fontWeight:
+                              p == priority ? FontWeight.w600 : FontWeight.w400,
+                          color: tx.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+              decoration: BoxDecoration(
+                color: pColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: pColor.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    FilePriority.label(priority),
+                    style: GoogleFonts.inter(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: pColor,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(Icons.arrow_drop_down_rounded, size: 15, color: pColor),
+                ],
+              ),
+            ),
+          ),
+          if (onOpenFile != null)
+            IconButton(
+              icon: const Icon(Icons.open_in_new_rounded, size: 20),
+              color: tx.seeding,
+              onPressed: onOpenFile,
+              tooltip: 'Open File',
+              visualDensity: VisualDensity.compact,
+            ),
           if (onStream != null)
             IconButton(
-              icon: const Icon(Icons.play_circle_outline_rounded),
+              icon: const Icon(Icons.play_circle_outline_rounded, size: 22),
               color: cs.primary,
               onPressed: onStream,
               tooltip: 'Stream',
+              visualDensity: VisualDensity.compact,
             ),
         ],
       ),
@@ -730,11 +1133,15 @@ class _TrackersTab extends StatelessWidget {
           title: 'Discovery & Transport',
           items: [
             const _InfoItem('Auto Public Trackers', 'Enabled on init'),
-            _InfoItem('DHT Discovery', settings.enableDht ? 'Enabled' : 'Disabled'),
-            _InfoItem('uTP Transport', settings.enableUtp ? 'Enabled' : 'Disabled'),
-            _InfoItem('UPnP / NAT-PMP', settings.enableUpnp ? 'Enabled' : 'Disabled'),
+            _InfoItem(
+                'DHT Discovery', settings.enableDht ? 'Enabled' : 'Disabled'),
+            _InfoItem(
+                'uTP Transport', settings.enableUtp ? 'Enabled' : 'Disabled'),
+            _InfoItem('UPnP / NAT-PMP',
+                settings.enableUpnp ? 'Enabled' : 'Disabled'),
             _InfoItem('Has Metadata', info.hasMetadata ? 'Yes' : 'Fetching…'),
-            _InfoItem('Seeds / Peers Found', '${info.numSeeds} / ${info.numPeers}'),
+            _InfoItem(
+                'Seeds / Peers Found', '${info.numSeeds} / ${info.numPeers}'),
             if (info.errorMsg.isNotEmpty) _InfoItem('Last Error', info.errorMsg),
           ],
           footerNote:

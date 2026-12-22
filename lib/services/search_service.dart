@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart';
 import '../models/search_models.dart';
+import '../utils/magnet_utils.dart';
 
 class SearchService {
   final http.Client _client;
@@ -70,18 +71,33 @@ class SearchService {
 
       final link = _textOf(item, 'link');
       String? magnetUri = link.startsWith('magnet:') ? link : null;
-      String? torrentUrl = (!link.startsWith('magnet:') && link.isNotEmpty) ? link : null;
+      String? torrentUrl =
+          (!link.startsWith('magnet:') && link.toLowerCase().contains('.torrent'))
+              ? link
+              : null;
 
       final enclosure = item.findElements('enclosure').firstOrNull;
       int sizeBytes = 0;
       if (enclosure != null) {
         final encUrl = enclosure.getAttribute('url') ?? '';
+        final encType = (enclosure.getAttribute('type') ?? '').toLowerCase();
         if (encUrl.startsWith('magnet:')) {
           magnetUri ??= encUrl;
-        } else if (encUrl.isNotEmpty) {
-          torrentUrl ??= encUrl;
+        } else if (encUrl.isNotEmpty &&
+            (encType.contains('bittorrent') ||
+                encUrl.toLowerCase().contains('.torrent') ||
+                torrentUrl == null)) {
+          torrentUrl = encUrl;
         }
         sizeBytes = int.tryParse(enclosure.getAttribute('length') ?? '') ?? 0;
+      }
+
+      // Fallback to non-empty <link> if no enclosure/.torrent URL was found.
+      if (torrentUrl == null &&
+          magnetUri == null &&
+          link.isNotEmpty &&
+          !link.startsWith('magnet:')) {
+        torrentUrl = link;
       }
 
       if (sizeBytes == 0) {
@@ -123,6 +139,13 @@ class SearchService {
           if (name == 'size' && sizeBytes == 0) {
             sizeBytes = int.tryParse(value) ?? 0;
           }
+        }
+      }
+
+      if (magnetUri == null) {
+        final infoHash = _textOf(item, 'infohash');
+        if (infoHash.isNotEmpty) {
+          magnetUri = MagnetUtils.buildMagnetFromHash(infoHash, name: title);
         }
       }
 
@@ -200,6 +223,15 @@ class SearchService {
       );
     }
     return results;
+  }
+
+  /// Client-side token matching so RSS-style feeds that ignore `?q=` still filter.
+  static bool matchesQuery(String title, String query) {
+    final trimmed = query.trim().toLowerCase();
+    if (trimmed.isEmpty) return true;
+    final haystack = title.toLowerCase();
+    final tokens = trimmed.split(RegExp(r'\s+')).where((t) => t.isNotEmpty);
+    return tokens.every(haystack.contains);
   }
 
   static String _textOf(XmlElement parent, String tag) =>

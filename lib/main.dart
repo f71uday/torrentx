@@ -37,7 +37,11 @@ void main() async {
         ChangeNotifierProvider<TorrentProvider>.value(value: torrentProvider),
         ChangeNotifierProvider<SearchProvider>(create: (_) => SearchProvider()),
         ChangeNotifierProvider<RssProvider>(
-          create: (_) => RssProvider(torrentProvider),
+          lazy: false,
+          create: (_) => RssProvider(
+            torrentProvider,
+            settingsProvider: settingsProvider,
+          ),
         ),
       ],
       child: const TorrentXApp(),

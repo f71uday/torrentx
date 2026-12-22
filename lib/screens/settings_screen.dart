@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../core/constants.dart';
+import '../core/storage_paths.dart';
 import '../providers/settings_provider.dart';
 import '../providers/torrent_provider.dart';
 
@@ -115,10 +116,22 @@ class SettingsScreen extends StatelessWidget {
                               await FilePicker.platform.getDirectoryPath(
                             dialogTitle: 'Select default download folder',
                           );
-                          if (picked != null) {
-                            await settingsProvider
-                                .update(s.copyWith(savePath: picked));
+                          if (picked == null) return;
+                          final writable =
+                              await StoragePaths.ensureWritableFolder(picked);
+                          if (!context.mounted) return;
+                          if (!writable) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Cannot write to that folder. Grant All Files Access or choose an app-accessible folder.',
+                                ),
+                              ),
+                            );
+                            return;
                           }
+                          await settingsProvider
+                              .update(s.copyWith(savePath: picked));
                         },
                       ),
                     ],
@@ -249,6 +262,69 @@ class SettingsScreen extends StatelessWidget {
                   value: s.stopSeedOnRatioReached,
                   onChanged: (v) => settingsProvider
                       .update(s.copyWith(stopSeedOnRatioReached: v)),
+                ),
+              ]),
+
+              // ── RSS ────────────────────────────────────────────────────
+              const _SectionHeader('RSS'),
+              _SettingsCard(children: [
+                ListTile(
+                  leading: _IconBox(icon: Icons.rss_feed_rounded, color: cs.primary),
+                  title: Text(
+                    'Auto-Refresh Interval',
+                    style: GoogleFonts.inter(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: tx.textPrimary,
+                    ),
+                  ),
+                  subtitle: Text(
+                    switch (s.rssRefreshIntervalMinutes) {
+                      0 => 'Manual only',
+                      15 => 'Every 15 minutes',
+                      30 => 'Every 30 minutes',
+                      60 => 'Every 1 hour',
+                      180 => 'Every 3 hours',
+                      final m => 'Every $m minutes',
+                    },
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      color: tx.textSecondary,
+                    ),
+                  ),
+                  trailing: DropdownButtonHideUnderline(
+                    child: DropdownButton<int>(
+                      value: const [0, 15, 30, 60, 180]
+                              .contains(s.rssRefreshIntervalMinutes)
+                          ? s.rssRefreshIntervalMinutes
+                          : 30,
+                      items: const [
+                        DropdownMenuItem(value: 0, child: Text('Manual')),
+                        DropdownMenuItem(value: 15, child: Text('15m')),
+                        DropdownMenuItem(value: 30, child: Text('30m')),
+                        DropdownMenuItem(value: 60, child: Text('1h')),
+                        DropdownMenuItem(value: 180, child: Text('3h')),
+                      ],
+                      onChanged: (val) {
+                        if (val != null) {
+                          settingsProvider.update(
+                            s.copyWith(rssRefreshIntervalMinutes: val),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                ),
+                Divider(color: tx.border, height: 1),
+                _SwitchTile(
+                  icon: Icons.notifications_active_outlined,
+                  title: 'Auto-Download Notifications',
+                  subtitle: 'Notify when an RSS rule adds a torrent',
+                  value: s.rssNotifyAutoDownload,
+                  onChanged: (v) => settingsProvider
+                      .update(s.copyWith(rssNotifyAutoDownload: v)),
                 ),
               ]),
 

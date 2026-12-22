@@ -6,6 +6,7 @@ import '../models/search_models.dart';
 import '../models/torrent_item.dart';
 import '../providers/search_provider.dart';
 import '../providers/torrent_provider.dart';
+import '../services/search_service.dart';
 import '../utils/formatter.dart';
 import '../widgets/torrent_card.dart';
 import 'torrent_detail_screen.dart';
@@ -40,8 +41,13 @@ class _SearchScreenState extends State<SearchScreen> {
         final localMatches = (_scope == _SearchScope.remote || q.isEmpty)
             ? const <MapEntry<int, dynamic>>[]
             : filterAndSortTorrents(torrentProvider.torrents, query: q);
-        final remoteResults =
-            _scope == _SearchScope.local ? const <SearchResultItem>[] : searchProvider.results;
+        final remoteResults = _scope == _SearchScope.local
+            ? const <SearchResultItem>[]
+            : (searchProvider.filterClientSide && q.isNotEmpty
+                ? searchProvider.rawResults
+                    .where((item) => SearchService.matchesQuery(item.title, q))
+                    .toList()
+                : searchProvider.rawResults);
 
         return Scaffold(
           appBar: AppBar(
@@ -138,6 +144,8 @@ class _SearchScreenState extends State<SearchScreen> {
                   ],
                 ),
               ),
+              if (q.isEmpty && searchProvider.history.isNotEmpty)
+                _buildHistorySection(context, searchProvider),
               if (searchProvider.error != null)
                 Container(
                   width: double.infinity,
@@ -171,6 +179,75 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
+  Widget _buildHistorySection(
+    BuildContext context,
+    SearchProvider searchProvider,
+  ) {
+    final tx = context.tx;
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                'RECENT SEARCHES',
+                style: GoogleFonts.inter(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: cs.primary,
+                  letterSpacing: 1.0,
+                ),
+              ),
+              const Spacer(),
+              TextButton(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                onPressed: () => searchProvider.clearHistory(),
+                child: Text(
+                  'Clear',
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    color: tx.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final entry in searchProvider.history)
+                InputChip(
+                  label: Text(
+                    entry,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(fontSize: 12),
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    _queryController.text = entry;
+                    _queryController.selection = TextSelection.fromPosition(
+                      TextPosition(offset: entry.length),
+                    );
+                    setState(() {});
+                    _runSearch(searchProvider);
+                  },
+                  onDeleted: () => searchProvider.removeHistoryItem(entry),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBody(
     BuildContext context, {
     required String q,
@@ -181,9 +258,17 @@ class _SearchScreenState extends State<SearchScreen> {
   }) {
     final tx = context.tx;
     final cs = Theme.of(context).colorScheme;
+    final categories = <String>{
+      ...kDefaultCategories,
+      ...torrentProvider.availableCategories,
+    }.toList();
 
     if (localMatches.isEmpty && remoteResults.isEmpty && !searchProvider.isSearching) {
       final needsIndexer = searchProvider.indexers.isEmpty && _scope != _SearchScope.local;
+      final fetchedButFiltered = _scope != _SearchScope.local &&
+          searchProvider.totalFetchedCount > 0 &&
+          searchProvider.filterClientSide &&
+          q.isNotEmpty;
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -201,20 +286,25 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
               const SizedBox(height: 16),
               Text(
-                q.isEmpty
-                    ? (needsIndexer ? 'Configure an Indexer' : 'Search Torrents')
-                    : 'No results found',
+                fetchedButFiltered
+                    ? 'No matching results for "$q"'
+                    : q.isEmpty
+                        ? (needsIndexer ? 'Configure an Indexer' : 'Search Torrents')
+                        : 'No results found',
                 style: GoogleFonts.inter(
                   fontSize: 18,
                   fontWeight: FontWeight.w700,
                   color: tx.textPrimary,
                 ),
+                textAlign: TextAlign.center,
               ),
               const SizedBox(height: 8),
               Text(
-                needsIndexer
-                    ? 'Add a Torznab or JSON indexer endpoint\n(e.g., Jackett / Prowlarr) to search remotely,\nor type to filter your local library.'
-                    : 'Type a query to filter your library\nor press search to query enabled indexers.',
+                fetchedButFiltered
+                    ? 'Indexers returned ${searchProvider.totalFetchedCount} items, but none matched your keywords. Some RSS-based endpoints ignore query filters.'
+                    : needsIndexer
+                        ? 'Add a Torznab or JSON indexer endpoint\n(e.g., Jackett / Prowlarr) to search remotely,\nor type to filter your local library.'
+                        : 'Type a query to filter your library\nor press search to query enabled indexers.',
                 style: GoogleFonts.inter(
                   fontSize: 13,
                   color: tx.textSecondary,
@@ -222,7 +312,14 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
                 textAlign: TextAlign.center,
               ),
-              if (needsIndexer) ...[
+              if (fetchedButFiltered) ...[
+                const SizedBox(height: 18),
+                OutlinedButton.icon(
+                  onPressed: () => searchProvider.setFilterClientSide(false),
+                  icon: const Icon(Icons.visibility_outlined),
+                  label: Text('Show all ${searchProvider.totalFetchedCount}'),
+                ),
+              ] else if (needsIndexer) ...[
                 const SizedBox(height: 18),
                 FilledButton.icon(
                   onPressed: () => _showIndexersSheet(context, searchProvider),
@@ -266,23 +363,104 @@ class _SearchScreenState extends State<SearchScreen> {
         if (remoteResults.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-            child: Text(
-              'INDEXER RESULTS (${remoteResults.length})',
-              style: GoogleFonts.inter(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: cs.primary,
-                letterSpacing: 1.0,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      searchProvider.totalFetchedCount > remoteResults.length
+                          ? 'INDEXER RESULTS (${remoteResults.length} of ${searchProvider.totalFetchedCount})'
+                          : 'INDEXER RESULTS (${remoteResults.length})',
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: cs.primary,
+                        letterSpacing: 1.0,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (q.isNotEmpty &&
+                        searchProvider.totalFetchedCount > 0 &&
+                        (searchProvider.totalFetchedCount >
+                                remoteResults.length ||
+                            !searchProvider.filterClientSide))
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () => searchProvider.setFilterClientSide(
+                          !searchProvider.filterClientSide,
+                        ),
+                        child: Text(
+                          searchProvider.filterClientSide
+                              ? 'Show all'
+                              : 'Filter by query',
+                          style: GoogleFonts.inter(fontSize: 11),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Sort:',
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        color: tx.textSecondary,
+                      ),
+                    ),
+                    for (final sort in SearchSort.values)
+                      ChoiceChip(
+                        label: Text(sort.label),
+                        selected: searchProvider.sort == sort,
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => searchProvider.setSort(sort),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
           for (final item in remoteResults)
-            _SearchResultCard(
-              item: item,
-              onAdd: item.hasDownloadTarget
-                  ? () => _addSearchResult(context, item, torrentProvider)
-                  : null,
-            ),
+            Builder(builder: (context) {
+              final target = (item.magnetUri != null && item.magnetUri!.isNotEmpty)
+                  ? item.magnetUri
+                  : item.torrentUrl;
+              final isAdded = torrentProvider.containsMagnetOrHash(target);
+              return _SearchResultCard(
+                item: item,
+                isAdded: isAdded,
+                categories: categories,
+                onAdd: item.hasDownloadTarget
+                    ? () => _confirmAndAddResult(
+                          context,
+                          item,
+                          torrentProvider,
+                          isAdded: isAdded,
+                        )
+                    : null,
+                onAddWithCategory: item.hasDownloadTarget
+                    ? (category) => _confirmAndAddResult(
+                          context,
+                          item,
+                          torrentProvider,
+                          isAdded: isAdded,
+                          category: category,
+                        )
+                    : null,
+              );
+            }),
         ],
       ],
     );
@@ -294,22 +472,60 @@ class _SearchScreenState extends State<SearchScreen> {
     provider.searchRemote(q);
   }
 
+  Future<void> _confirmAndAddResult(
+    BuildContext context,
+    SearchResultItem item,
+    TorrentProvider torrentProvider, {
+    required bool isAdded,
+    String category = 'Uncategorized',
+  }) async {
+    if (isAdded) {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Already in Library'),
+          content: Text(
+            '"${item.title}" appears to already be in your library. Add it again?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Add Again'),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true || !context.mounted) return;
+    }
+    await _addSearchResult(context, item, torrentProvider, category: category);
+  }
+
   Future<void> _addSearchResult(
     BuildContext context,
     SearchResultItem item,
-    TorrentProvider torrentProvider,
-  ) async {
+    TorrentProvider torrentProvider, {
+    String category = 'Uncategorized',
+  }) async {
     int? id;
     if (item.magnetUri != null && item.magnetUri!.isNotEmpty) {
-      id = torrentProvider.addMagnet(item.magnetUri!);
+      id = torrentProvider.addMagnet(item.magnetUri!, category: category);
     } else if (item.torrentUrl != null && item.torrentUrl!.isNotEmpty) {
-      id = await torrentProvider.addRemoteTorrentUrl(item.torrentUrl!);
+      id = await torrentProvider.addRemoteTorrentUrl(
+        item.torrentUrl!,
+        category: category,
+      );
     }
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          id != null ? 'Added "${item.title}"' : 'Failed to add "${item.title}"',
+          id != null
+              ? 'Added "${item.title}" ($category)'
+              : 'Failed to add "${item.title}"',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -328,9 +544,18 @@ class _SearchScreenState extends State<SearchScreen> {
 
 class _SearchResultCard extends StatelessWidget {
   final SearchResultItem item;
+  final bool isAdded;
+  final List<String> categories;
   final VoidCallback? onAdd;
+  final ValueChanged<String>? onAddWithCategory;
 
-  const _SearchResultCard({required this.item, this.onAdd});
+  const _SearchResultCard({
+    required this.item,
+    required this.isAdded,
+    required this.categories,
+    this.onAdd,
+    this.onAddWithCategory,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -342,7 +567,9 @@ class _SearchResultCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: tx.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: tx.border),
+        border: Border.all(
+          color: isAdded ? tx.seeding.withValues(alpha: 0.45) : tx.border,
+        ),
       ),
       child: Row(
         children: [
@@ -364,22 +591,67 @@ class _SearchResultCard extends StatelessWidget {
                 Wrap(
                   spacing: 10,
                   runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    if (isAdded)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tx.seeding.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: tx.seeding.withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: Text(
+                          'Added',
+                          style: GoogleFonts.inter(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: tx.seeding,
+                          ),
+                        ),
+                      ),
                     if (item.sizeBytes > 0)
                       _metaText(Formatter.formatBytes(item.sizeBytes), tx.textSecondary),
                     _metaText('S: ${item.seeders}', tx.seeding),
                     _metaText('L: ${item.leechers}', tx.paused),
+                    if (item.publishDate != null)
+                      _metaText(Formatter.formatDate(item.publishDate), tx.textSecondary),
                     _metaText(item.indexerName, cs.primary),
                   ],
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 4),
+          if (onAddWithCategory != null && categories.isNotEmpty)
+            PopupMenuButton<String>(
+              tooltip: 'Add to category',
+              icon: Icon(
+                Icons.create_new_folder_outlined,
+                size: 18,
+                color: tx.textSecondary,
+              ),
+              onSelected: onAddWithCategory,
+              itemBuilder: (_) => [
+                for (final cat in categories)
+                  PopupMenuItem<String>(
+                    value: cat,
+                    child: Text(cat),
+                  ),
+              ],
+            ),
           IconButton.filledTonal(
-            tooltip: 'Add torrent',
+            tooltip: isAdded ? 'Already in library' : 'Add torrent',
             onPressed: onAdd,
-            icon: const Icon(Icons.add_rounded),
+            icon: Icon(
+              isAdded ? Icons.check_circle_rounded : Icons.add_rounded,
+              color: isAdded ? tx.seeding : null,
+            ),
           ),
         ],
       ),

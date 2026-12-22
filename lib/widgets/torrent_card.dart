@@ -10,6 +10,12 @@ class TorrentCard extends StatelessWidget {
   final int torrentId;
   final TorrentInfo info;
   final bool isSelected;
+  final String? category;
+  final bool selectionMode;
+  final bool selected;
+  final VoidCallback? onSelectToggle;
+  final bool enableSwipe;
+  final VoidCallback? onSwipeRemove;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onTogglePause;
@@ -19,6 +25,12 @@ class TorrentCard extends StatelessWidget {
     required this.torrentId,
     required this.info,
     this.isSelected = false,
+    this.category,
+    this.selectionMode = false,
+    this.selected = false,
+    this.onSelectToggle,
+    this.enableSwipe = true,
+    this.onSwipeRemove,
     this.onTap,
     this.onLongPress,
     this.onTogglePause,
@@ -27,25 +39,30 @@ class TorrentCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tx = context.tx;
+    final cs = Theme.of(context).colorScheme;
     final status = info.appStatus;
     final statusColor = info.statusColorFor(tx);
     final isActive =
         status == TorrentStatus.downloading || status == TorrentStatus.seeding;
+    final highlighted = isSelected || (selectionMode && selected);
+    final trimmedCategory = category?.trim() ?? '';
+    final showCategory =
+        trimmedCategory.isNotEmpty && trimmedCategory != 'Uncategorized';
 
-    return AnimatedContainer(
+    final card = AnimatedContainer(
       duration: const Duration(milliseconds: 200),
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
       decoration: BoxDecoration(
-        color: isSelected ? statusColor.withValues(alpha: 0.08) : tx.surface,
+        color: highlighted ? statusColor.withValues(alpha: 0.08) : tx.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: isSelected ? statusColor.withValues(alpha: 0.5) : tx.border,
-          width: isSelected ? 1.5 : 1,
+          color: highlighted ? statusColor.withValues(alpha: 0.5) : tx.border,
+          width: highlighted ? 1.5 : 1,
         ),
       ),
       child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
+        onTap: selectionMode ? onSelectToggle : onTap,
+        onLongPress: selectionMode ? onSelectToggle : onLongPress,
         borderRadius: BorderRadius.circular(14),
         splashColor: statusColor.withValues(alpha: 0.08),
         child: Padding(
@@ -53,12 +70,25 @@ class TorrentCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Row 1: Status dot + Name + Size badge + optional quick pause/resume
+              // Row 1: Optional selection checkbox + Status dot + Name + Size badge + optional quick pause/resume
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (selectionMode)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: Checkbox(
+                          value: selected,
+                          onChanged: (_) => onSelectToggle?.call(),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ),
                   Padding(
-                    padding: const EdgeInsets.only(top: 4, right: 8),
+                    padding: const EdgeInsets.only(top: 5, right: 8),
                     child: _StatusDot(color: statusColor, animate: isActive),
                   ),
                   Expanded(
@@ -93,7 +123,7 @@ class TorrentCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (onTogglePause != null) ...[
+                  if (!selectionMode && onTogglePause != null) ...[
                     const SizedBox(width: 4),
                     SizedBox(
                       width: 28,
@@ -185,7 +215,7 @@ class TorrentCard extends StatelessWidget {
 
               const SizedBox(height: 6),
 
-              // Row 3: Peers + Seeds + Status Chip
+              // Row 3: Peers + Seeds + optional Category badge + Status Chip
               Row(
                 children: [
                   Icon(Icons.people_outline_rounded,
@@ -208,7 +238,34 @@ class TorrentCard extends StatelessWidget {
                       color: tx.textSecondary,
                     ),
                   ),
+                  if (showCategory) ...[
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: cs.primary.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(
+                            color: cs.primary.withValues(alpha: 0.3),
+                          ),
+                        ),
+                        child: Text(
+                          trimmedCategory,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w500,
+                            color: cs.primary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                   const Spacer(),
+                  const SizedBox(width: 8),
                   Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
@@ -232,6 +289,91 @@ class TorrentCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+
+    if (!enableSwipe ||
+        selectionMode ||
+        (onTogglePause == null && onSwipeRemove == null)) {
+      return card;
+    }
+
+    final DismissDirection direction;
+    if (onTogglePause != null && onSwipeRemove != null) {
+      direction = DismissDirection.horizontal;
+    } else if (onTogglePause != null) {
+      direction = DismissDirection.startToEnd;
+    } else {
+      direction = DismissDirection.endToStart;
+    }
+
+    final pauseColor = info.isPaused ? tx.seeding : tx.paused;
+
+    return Dismissible(
+      key: ValueKey('torrent_card_$torrentId'),
+      direction: direction,
+      confirmDismiss: (dir) async {
+        if (dir == DismissDirection.startToEnd) {
+          onTogglePause?.call();
+        } else if (dir == DismissDirection.endToStart) {
+          onSwipeRemove?.call();
+        }
+        return false;
+      },
+      background: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        alignment: Alignment.centerLeft,
+        decoration: BoxDecoration(
+          color: pauseColor.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: pauseColor.withValues(alpha: 0.4)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              info.isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+              color: pauseColor,
+              size: 22,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              info.isPaused ? 'Resume' : 'Pause',
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: pauseColor,
+              ),
+            ),
+          ],
+        ),
+      ),
+      secondaryBackground: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        alignment: Alignment.centerRight,
+        decoration: BoxDecoration(
+          color: tx.error.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: tx.error.withValues(alpha: 0.4)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Remove',
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: tx.error,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(Icons.delete_outline_rounded, color: tx.error, size: 22),
+          ],
+        ),
+      ),
+      child: card,
     );
   }
 }

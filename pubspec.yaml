@@ -57,6 +57,12 @@ dependencies:
   # Magnet link / intent handling
   url_launcher: ^6.3.1
 
+  # Open downloaded files / folders in native apps
+  open_filex: ^4.5.0
+
+  # Native share sheet for magnet links
+  share_plus: ^10.1.4
+
   cupertino_icons: ^1.0.8
 
 dev_dependencies:

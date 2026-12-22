@@ -25,6 +25,10 @@ class AppSettings {
   final bool showNotifications;
   final bool confirmOnDelete;
 
+  // RSS
+  final int rssRefreshIntervalMinutes; // 0 = manual only
+  final bool rssNotifyAutoDownload;
+
   const AppSettings({
     this.downloadLimitKBs = 0,
     this.uploadLimitKBs = 0,
@@ -40,6 +44,8 @@ class AppSettings {
     this.themeMode = ThemeMode.dark,
     this.showNotifications = true,
     this.confirmOnDelete = true,
+    this.rssRefreshIntervalMinutes = 30,
+    this.rssNotifyAutoDownload = true,
   });
 
   AppSettings copyWith({
@@ -57,6 +63,8 @@ class AppSettings {
     ThemeMode? themeMode,
     bool? showNotifications,
     bool? confirmOnDelete,
+    int? rssRefreshIntervalMinutes,
+    bool? rssNotifyAutoDownload,
   }) {
     return AppSettings(
       downloadLimitKBs: downloadLimitKBs ?? this.downloadLimitKBs,
@@ -74,6 +82,10 @@ class AppSettings {
       themeMode: themeMode ?? this.themeMode,
       showNotifications: showNotifications ?? this.showNotifications,
       confirmOnDelete: confirmOnDelete ?? this.confirmOnDelete,
+      rssRefreshIntervalMinutes:
+          rssRefreshIntervalMinutes ?? this.rssRefreshIntervalMinutes,
+      rssNotifyAutoDownload:
+          rssNotifyAutoDownload ?? this.rssNotifyAutoDownload,
     );
   }
 
@@ -103,6 +115,8 @@ class AppSettings {
         prefs.getInt('maxConnections') ??
         50;
 
+    final rssInterval = prefs.getInt('rssRefreshIntervalMinutes') ?? 30;
+
     return AppSettings(
       downloadLimitKBs: prefs.getInt('downloadLimitKBs') ?? 0,
       uploadLimitKBs: prefs.getInt('uploadLimitKBs') ?? 0,
@@ -118,6 +132,8 @@ class AppSettings {
       themeMode: mode,
       showNotifications: prefs.getBool('showNotifications') ?? true,
       confirmOnDelete: prefs.getBool('confirmOnDelete') ?? true,
+      rssRefreshIntervalMinutes: rssInterval < 0 ? 0 : rssInterval,
+      rssNotifyAutoDownload: prefs.getBool('rssNotifyAutoDownload') ?? true,
     );
   }
 
@@ -137,5 +153,7 @@ class AppSettings {
     await prefs.setInt('themeMode', themeMode.index);
     await prefs.setBool('showNotifications', showNotifications);
     await prefs.setBool('confirmOnDelete', confirmOnDelete);
+    await prefs.setInt('rssRefreshIntervalMinutes', rssRefreshIntervalMinutes);
+    await prefs.setBool('rssNotifyAutoDownload', rssNotifyAutoDownload);
   }
 }
