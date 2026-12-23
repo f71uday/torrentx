@@ -48,10 +48,27 @@ jobs:
     name: Analyze & Test
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      safe_ref: ${{ steps.meta.outputs.safe_ref }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: meta
+        run: |
+          set -euo pipefail
+          SAFE_REF="$(printf '%s' "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9._-' '-')"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(awk '/^version:/ {print $2; exit}' pubspec.yaml | cut -d'+' -f1)"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "safe_ref=$SAFE_REF" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=$VERSION safe_ref=$SAFE_REF"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -79,12 +96,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Compute safe artifact ref
-        id: meta
-        run: |
-          SAFE_REF="$(printf '%s' "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9._-' '-')"
-          echo "safe_ref=$SAFE_REF" >> "$GITHUB_OUTPUT"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -166,7 +177,7 @@ jobs:
         run: |
           set -euo pipefail
           APP_PATH="build/macos/Build/Products/Release/torrentx.app"
-          OUT_ZIP="$RUNNER_TEMP/torrentx-macos-${{ steps.meta.outputs.safe_ref }}.zip"
+          OUT_ZIP="$RUNNER_TEMP/TorrentX-${{ needs.analyze-and-test.outputs.version }}-macos.zip"
           rm -f "$OUT_ZIP"
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$OUT_ZIP"
           ls -lh "$OUT_ZIP"
@@ -174,8 +185,8 @@ jobs:
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
-          name: torrentx-macos-${{ steps.meta.outputs.safe_ref }}
-          path: ${{ runner.temp }}/torrentx-macos-${{ steps.meta.outputs.safe_ref }}.zip
+          name: torrentx-macos
+          path: ${{ runner.temp }}/TorrentX-${{ needs.analyze-and-test.outputs.version }}-macos.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -189,12 +200,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Compute safe artifact ref
-        id: meta
-        run: |
-          SAFE_REF="$(printf '%s' "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9._-' '-')"
-          echo "safe_ref=$SAFE_REF" >> "$GITHUB_OUTPUT"
 
       - name: Install Linux desktop build dependencies
         run: |
@@ -292,7 +297,7 @@ jobs:
           if [ -f "linux/packaging/torrentx.png" ]; then
             cp "linux/packaging/torrentx.png" "$BUNDLE_DIR/torrentx.png"
           fi
-          OUT_TAR="$RUNNER_TEMP/torrentx-linux-x64-${{ steps.meta.outputs.safe_ref }}.tar.gz"
+          OUT_TAR="$RUNNER_TEMP/TorrentX-${{ needs.analyze-and-test.outputs.version }}-linux-x64.tar.gz"
           rm -f "$OUT_TAR"
           tar -czf "$OUT_TAR" -C build/linux/x64/release bundle
           ls -lh "$OUT_TAR"
@@ -300,8 +305,8 @@ jobs:
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
-          name: torrentx-linux-x64-${{ steps.meta.outputs.safe_ref }}
-          path: ${{ runner.temp }}/torrentx-linux-x64-${{ steps.meta.outputs.safe_ref }}.tar.gz
+          name: torrentx-linux-x64
+          path: ${{ runner.temp }}/TorrentX-${{ needs.analyze-and-test.outputs.version }}-linux-x64.tar.gz
           if-no-files-found: error
           retention-days: 30
 
@@ -315,13 +320,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Compute safe artifact ref
-        id: meta
-        shell: pwsh
-        run: |
-          $safeRef = ($env:GITHUB_REF_NAME -replace '[^A-Za-z0-9._-]', '-')
-          "safe_ref=$safeRef" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -410,19 +408,150 @@ jobs:
           }
           Get-ChildItem -Path $releaseDir | Select-Object Name, Length
 
-      - name: Package Windows release archive
+      - name: Build Inno Setup installer (.exe)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $outZip = Join-Path $env:RUNNER_TEMP "torrentx-windows-x64-${{ steps.meta.outputs.safe_ref }}.zip"
-          if (Test-Path $outZip) { Remove-Item -Force $outZip }
-          Compress-Archive -Path 'build\windows\x64\runner\Release\*' -DestinationPath $outZip -CompressionLevel Optimal -Force
-          Get-Item -Path $outZip | Select-Object FullName, Length
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            $defaultPath = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+            if (Test-Path -Path $defaultPath -PathType Leaf) {
+              $iscc = $defaultPath
+            } else {
+              choco install innosetup -y --no-progress
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+              if (-not $iscc) { $iscc = $defaultPath }
+            }
+          }
+          $version = '${{ needs.analyze-and-test.outputs.version }}'
+          & $iscc "/DMyAppVersion=$version" 'windows\packaging\torrentx.iss'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installer = "build\windows\installer\TorrentX-$version-windows-x64-setup.exe"
+          if (-not (Test-Path -Path $installer -PathType Leaf)) {
+            Write-Error "Expected installer not found at $installer"
+            exit 1
+          }
+          Get-Item -Path $installer | Select-Object FullName, Length
 
-      - name: Upload Windows artifact
+      - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: torrentx-windows-x64-${{ steps.meta.outputs.safe_ref }}
-          path: ${{ runner.temp }}\torrentx-windows-x64-${{ steps.meta.outputs.safe_ref }}.zip
+          name: torrentx-windows-x64
+          path: build\windows\installer\TorrentX-${{ needs.analyze-and-test.outputs.version }}-windows-x64-setup.exe
           if-no-files-found: error
           retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [analyze-and-test, build-macos, build-linux, build-windows]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      macos_sha256: ${{ steps.checksums.outputs.macos_sha256 }}
+
+    steps:
+      - name: Download built desktop artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        id: checksums
+        run: |
+          set -euo pipefail
+          cd release-assets
+          ls -lh
+          sha256sum TorrentX-* | sort > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          VERSION="${{ needs.analyze-and-test.outputs.version }}"
+          MACOS_SHA="$(sha256sum "TorrentX-${VERSION}-macos.zip" | awk '{print $1}')"
+          echo "macos_sha256=$MACOS_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: TorrentX ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release-assets/TorrentX-*.zip
+            release-assets/TorrentX-*.tar.gz
+            release-assets/TorrentX-*.exe
+            release-assets/SHA256SUMS.txt
+
+  publish-homebrew:
+    name: Publish Homebrew Cask
+    needs: [analyze-and-test, publish-release]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Update Homebrew tap cask
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'f71uday/homebrew-tap' }}
+          VERSION: ${{ needs.analyze-and-test.outputs.version }}
+          MACOS_SHA256: ${{ needs.publish-release.outputs.macos_sha256 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::notice::Skipping Homebrew publish: secrets.HOMEBREW_TAP_TOKEN is not configured. See DESKTOP_RELEASE.md."
+            exit 0
+          fi
+          TAP_DIR="$RUNNER_TEMP/homebrew-tap"
+          rm -rf "$TAP_DIR"
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${TAP_REPO}.git" "$TAP_DIR"
+          mkdir -p "$TAP_DIR/Casks"
+          sed \
+            -e "s/version \"[^\"]*\"/version \"${VERSION}\"/" \
+            -e "s/sha256 \"[^\"]*\"/sha256 \"${MACOS_SHA256}\"/" \
+            macos/packaging/homebrew/torrentx.rb > "$TAP_DIR/Casks/torrentx.rb"
+          cd "$TAP_DIR"
+          if git diff --quiet -- Casks/torrentx.rb && [ -n "$(git ls-files --error-unmatch Casks/torrentx.rb 2>/dev/null || true)" ]; then
+            echo "Homebrew cask already up to date for ${VERSION}"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/torrentx.rb
+          git commit -m "Update torrentx cask to ${VERSION}"
+          git push origin HEAD
+
+  publish-winget:
+    name: Publish Winget PR
+    needs: [analyze-and-test, publish-release]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check Winget token
+        id: check
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$WINGET_TOKEN" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping Winget publish: secrets.WINGET_TOKEN is not configured. See DESKTOP_RELEASE.md."
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Submit update PR to microsoft/winget-pkgs
+        if: ${{ steps.check.outputs.enabled == 'true' }}
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: f71uday.TorrentX
+          release-tag: ${{ github.ref_name }}
+          installers-regex: '^TorrentX-.*-windows-x64-setup\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}

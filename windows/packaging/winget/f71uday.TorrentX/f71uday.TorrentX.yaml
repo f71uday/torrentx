@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.9.0.schema.json
+# Starter manifest for the one-time first PR to microsoft/winget-pkgs.
+# Subsequent v* tags are updated automatically by winget-releaser once WINGET_TOKEN is set.
+
+PackageIdentifier: f71uday.TorrentX
+PackageVersion: 1.0.1
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.9.0
