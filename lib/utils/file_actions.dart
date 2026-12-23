@@ -8,6 +8,43 @@ import 'package:share_plus/share_plus.dart';
 class FileActions {
   FileActions._();
 
+  /// Normalizes a filesystem path for Windows tools (`explorer.exe`).
+  @visibleForTesting
+  static String normalizeWindowsPath(String path) =>
+      path.trim().replaceAll('/', '\\');
+
+  /// Builds arguments for `explorer.exe`. Keeps `/select,` and the normalized
+  /// target path separate so Dart passes paths with spaces safely without a
+  /// shell.
+  @visibleForTesting
+  static List<String> buildWindowsExplorerArgs(
+    String path, {
+    bool select = false,
+  }) {
+    final normalized = normalizeWindowsPath(path);
+    return select ? ['/select,', normalized] : [normalized];
+  }
+
+  /// Resolves the target directory when [folderPath] is empty and
+  /// [revealFilePath] is provided.
+  @visibleForTesting
+  static String resolveFolderTarget(
+    String folderPath, {
+    String? revealFilePath,
+  }) {
+    final trimmedFolder = folderPath.trim();
+    if (trimmedFolder.isNotEmpty) return trimmedFolder;
+    final trimmedReveal = revealFilePath?.trim() ?? '';
+    if (trimmedReveal.isNotEmpty) return File(trimmedReveal).parent.path;
+    return '';
+  }
+
+  static bool _isExplorerSuccess(ProcessResult result) {
+    // explorer.exe frequently exits with code 1 even when opening succeeds.
+    if (result.exitCode == 0) return true;
+    return result.exitCode == 1 && result.stderr.toString().trim().isEmpty;
+  }
+
   /// Opens [path] with the system default application.
   /// Returns `null` on success, or a user-friendly error message on failure.
   static Future<String?> openFile(String path) async {
@@ -38,11 +75,16 @@ class FileActions {
         return err.isNotEmpty ? err : 'Could not open file.';
       }
       if (Platform.isWindows) {
-        if (!await File(trimmed).exists() && !await Directory(trimmed).exists()) {
+        final normalized = normalizeWindowsPath(trimmed);
+        if (!await File(normalized).exists() &&
+            !await Directory(normalized).exists()) {
           return 'File not found on disk.';
         }
-        final result = await Process.run('explorer', [trimmed]);
-        if (result.exitCode == 0) return null;
+        final result = await Process.run(
+          'explorer',
+          buildWindowsExplorerArgs(normalized),
+        );
+        if (_isExplorerSuccess(result)) return null;
         final err = result.stderr.toString().trim();
         return err.isNotEmpty ? err : 'Could not open file.';
       }
@@ -57,7 +99,7 @@ class FileActions {
   }
 
   /// Opens [folderPath] in the OS file manager, optionally revealing
-  /// [revealFilePath] on macOS.
+  /// [revealFilePath] on macOS and Windows.
   /// Returns `null` on success, or a user-friendly error message on failure.
   static Future<String?> openFolder(
     String folderPath, {
@@ -91,26 +133,54 @@ class FileActions {
         return err.isNotEmpty ? err : 'Could not open folder.';
       }
       if (Platform.isLinux) {
-        if (trimmedFolder.isEmpty || !await Directory(trimmedFolder).exists()) {
+        final target = resolveFolderTarget(
+          trimmedFolder,
+          revealFilePath: trimmedReveal,
+        );
+        if (target.isEmpty || !await Directory(target).exists()) {
           return 'Folder does not exist on disk.';
         }
-        final result = await Process.run('xdg-open', [trimmedFolder]);
+        final result = await Process.run('xdg-open', [target]);
         if (result.exitCode == 0) return null;
         final err = result.stderr.toString().trim();
         return err.isNotEmpty ? err : 'Could not open folder.';
       }
       if (Platform.isWindows) {
-        if (trimmedFolder.isEmpty || !await Directory(trimmedFolder).exists()) {
+        if (trimmedReveal != null && trimmedReveal.isNotEmpty) {
+          final revealNormalized = normalizeWindowsPath(trimmedReveal);
+          if (await File(revealNormalized).exists()) {
+            final result = await Process.run(
+              'explorer',
+              buildWindowsExplorerArgs(revealNormalized, select: true),
+            );
+            if (_isExplorerSuccess(result)) return null;
+            final err = result.stderr.toString().trim();
+            return err.isNotEmpty
+                ? err
+                : 'Could not reveal file in File Explorer.';
+          }
+        }
+        final target = resolveFolderTarget(
+          trimmedFolder,
+          revealFilePath: trimmedReveal,
+        );
+        final targetNormalized = normalizeWindowsPath(target);
+        if (targetNormalized.isEmpty ||
+            !await Directory(targetNormalized).exists()) {
           return 'Folder does not exist on disk.';
         }
-        final result = await Process.run('explorer', [trimmedFolder]);
-        if (result.exitCode == 0) return null;
+        final result = await Process.run(
+          'explorer',
+          buildWindowsExplorerArgs(targetNormalized),
+        );
+        if (_isExplorerSuccess(result)) return null;
         final err = result.stderr.toString().trim();
         return err.isNotEmpty ? err : 'Could not open folder.';
       }
-      final target = trimmedFolder.isNotEmpty
-          ? trimmedFolder
-          : File(trimmedReveal!).parent.path;
+      final target = resolveFolderTarget(
+        trimmedFolder,
+        revealFilePath: trimmedReveal,
+      );
       final result = await OpenFilex.open(target);
       if (result.type == ResultType.done) return null;
       return result.message.isNotEmpty

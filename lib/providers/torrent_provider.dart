@@ -184,9 +184,17 @@ class TorrentProvider extends ChangeNotifier {
     }
   }
 
+  static bool get _supportsLocalNotifications =>
+      !kIsWeb &&
+      (Platform.isAndroid ||
+          Platform.isIOS ||
+          Platform.isMacOS ||
+          Platform.isLinux);
+
   Future<void> _initNotifications() async {
+    if (!_supportsLocalNotifications) return;
     try {
-      if (!kIsWeb && Platform.isAndroid) {
+      if (Platform.isAndroid) {
         await Permission.notification.request();
       }
       const androidSettings =
@@ -196,10 +204,14 @@ class TorrentProvider extends ChangeNotifier {
         requestBadgePermission: false,
         requestSoundPermission: true,
       );
+      const linuxSettings = LinuxInitializationSettings(
+        defaultActionName: 'Open notification',
+      );
       const initSettings = InitializationSettings(
         android: androidSettings,
         iOS: darwinSettings,
         macOS: darwinSettings,
+        linux: linuxSettings,
       );
       await _notifications.initialize(initSettings);
       _notificationsReady = true;
@@ -402,7 +414,7 @@ class TorrentProvider extends ChangeNotifier {
   }
 
   Future<void> _showCompletionNotification(int id, TorrentInfo info) async {
-    if (!_notificationsReady) return;
+    if (!_supportsLocalNotifications || !_notificationsReady) return;
     try {
       const details = NotificationDetails(
         android: AndroidNotificationDetails(
@@ -416,6 +428,10 @@ class TorrentProvider extends ChangeNotifier {
         iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
         macOS:
             DarwinNotificationDetails(presentAlert: true, presentSound: true),
+        linux: LinuxNotificationDetails(
+          category: LinuxNotificationCategory.transferComplete,
+          urgency: LinuxNotificationUrgency.normal,
+        ),
       );
       await _notifications.show(
         id,
@@ -433,7 +449,11 @@ class TorrentProvider extends ChangeNotifier {
     required String feedName,
     required String title,
   }) async {
-    if (!_notificationsReady || !_settings.rssNotifyAutoDownload) return;
+    if (!_supportsLocalNotifications ||
+        !_notificationsReady ||
+        !_settings.rssNotifyAutoDownload) {
+      return;
+    }
     try {
       const details = NotificationDetails(
         android: AndroidNotificationDetails(
@@ -448,6 +468,10 @@ class TorrentProvider extends ChangeNotifier {
         iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
         macOS:
             DarwinNotificationDetails(presentAlert: true, presentSound: true),
+        linux: LinuxNotificationDetails(
+          category: LinuxNotificationCategory.transfer,
+          urgency: LinuxNotificationUrgency.low,
+        ),
       );
       final notifId = 100000 +
           ((feedName.hashCode ^ title.hashCode) & 0x3FFFFFFF) % 1000000;

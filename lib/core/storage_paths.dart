@@ -28,11 +28,12 @@ class StoragePaths {
   static Future<bool> ensureWritableFolder(String path) =>
       isDirectoryWritable(path);
   static Future<String> defaultDownloadPath() async {
+    final sep = Platform.pathSeparator;
     try {
       if (Platform.isMacOS || Platform.isLinux || Platform.isWindows) {
         final downloads = await getDownloadsDirectory();
         if (downloads != null) {
-          final dir = Directory('${downloads.path}/TorrentX');
+          final dir = Directory('${downloads.path}${sep}TorrentX');
           if (!await dir.exists()) await dir.create(recursive: true);
           return dir.path;
         }
@@ -40,17 +41,17 @@ class StoragePaths {
       if (Platform.isAndroid) {
         final ext = await getExternalStorageDirectory();
         if (ext != null) {
-          final dir = Directory('${ext.path}/Downloads');
+          final dir = Directory('${ext.path}${sep}Downloads');
           if (!await dir.exists()) await dir.create(recursive: true);
           return dir.path;
         }
       }
       final docs = await getApplicationDocumentsDirectory();
-      final dir = Directory('${docs.path}/TorrentX');
+      final dir = Directory('${docs.path}${sep}TorrentX');
       if (!await dir.exists()) await dir.create(recursive: true);
       return dir.path;
     } catch (_) {
-      final dir = Directory('${Directory.systemTemp.path}/TorrentX');
+      final dir = Directory('${Directory.systemTemp.path}${sep}TorrentX');
       if (!await dir.exists()) await dir.create(recursive: true);
       return dir.path;
     }
@@ -59,7 +60,7 @@ class StoragePaths {
   /// Directory where copies of added `.torrent` files are kept for persistence.
   static Future<Directory> persistedTorrentsDir() async {
     final support = await getApplicationSupportDirectory();
-    final dir = Directory('${support.path}/torrents');
+    final dir = Directory('${support.path}${Platform.pathSeparator}torrents');
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
