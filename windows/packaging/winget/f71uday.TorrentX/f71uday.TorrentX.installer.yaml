@@ -15,7 +15,7 @@ FileExtensions:
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/f71uday/torrentx/releases/download/v1.0.1/TorrentX-1.0.1-windows-x64-setup.exe
-    InstallerSha256: REPLACE_WITH_UPPERCASE_SHA256_FROM_RELEASE
+    InstallerSha256: C0214E0FB040E296A5746506D67567258BEF3B5734B4F2C519B5EC52AC3F3277
     InstallerSwitches:
       Silent: /VERYSILENT /NORESTART
       SilentWithProgress: /SILENT /NORESTART
