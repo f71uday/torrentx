@@ -1,0 +1,39 @@
+name: Feature Request
+description: Propose a new feature or enhancement for TorrentX
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please describe the feature you'd like to see. Per `CONTRIBUTING.md`, non-trivial PRs should link an existing issue first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: How should this work from a user's perspective?
+    validations:
+      required: true
+  - type: checkboxes
+    id: platforms
+    attributes:
+      label: Affected Platforms
+      options:
+        - label: Android
+        - label: iOS
+        - label: macOS
+        - label: Linux
+        - label: Windows
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to submit a PR for this feature

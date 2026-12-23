@@ -1,0 +1,72 @@
+name: Bug Report
+description: Report a bug or crash in TorrentX
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please check existing issues before submitting.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Android
+        - iOS
+        - macOS
+        - Linux (x64)
+        - Windows (x64)
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: TorrentX Version
+      placeholder: e.g. v1.0.1
+    validations:
+      required: true
+  - type: input
+    id: os_version
+    attributes:
+      label: OS Version
+      placeholder: e.g. Ubuntu 24.04, Windows 11 23H2, macOS 15, Android 14
+    validations:
+      required: true
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Install Method
+      options:
+        - Homebrew cask
+        - Debian/Ubuntu (.deb)
+        - Linux portable (.tar.gz)
+        - Windows installer (.exe)
+        - Winget
+        - Google Play
+        - Built from source
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open TorrentX
+        2. Add ...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Screenshots
+      description: Paste any relevant console output, SnackBar errors, or screenshots.
+      render: text

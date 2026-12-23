@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Contributing Guidelines
+    url: https://github.com/f71uday/torrentx/blob/main/CONTRIBUTING.md
+    about: Read before opening a PR (Conventional Commits, issue-first policy, checks)
