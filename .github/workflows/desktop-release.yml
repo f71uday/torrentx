@@ -291,7 +291,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.analyze-and-test.outputs.version }}"
-          OUT_DIR="$RUNNER_TEMP/deb"
+          OUT_DIR="$RUNNER_TEMP"
           ./linux/packaging/build-deb.sh "$VERSION" "build/linux/x64/release/bundle" "$OUT_DIR"
           DEB_PATH="$OUT_DIR/torrentx_${VERSION}_amd64.deb"
           ls -lh "$DEB_PATH"
@@ -325,7 +325,7 @@ jobs:
           name: torrentx-linux-x64
           path: |
             ${{ runner.temp }}/TorrentX-${{ needs.analyze-and-test.outputs.version }}-linux-x64.tar.gz
-            ${{ runner.temp }}/deb/torrentx_${{ needs.analyze-and-test.outputs.version }}_amd64.deb
+            ${{ runner.temp }}/torrentx_${{ needs.analyze-and-test.outputs.version }}_amd64.deb
           if-no-files-found: error
           retention-days: 30
 
