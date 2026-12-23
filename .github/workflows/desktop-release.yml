@@ -287,6 +287,23 @@ jobs:
           test -f "$BUNDLE_DIR/lib/liblibtorrent_flutter.so"
           ls -lh "$BUNDLE_DIR/lib/"
 
+      - name: Build and verify Debian package (.deb)
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.analyze-and-test.outputs.version }}"
+          OUT_DIR="$RUNNER_TEMP/deb"
+          ./linux/packaging/build-deb.sh "$VERSION" "build/linux/x64/release/bundle" "$OUT_DIR"
+          DEB_PATH="$OUT_DIR/torrentx_${VERSION}_amd64.deb"
+          ls -lh "$DEB_PATH"
+          dpkg-deb -I "$DEB_PATH"
+          # Smoke-test install & uninstall on Ubuntu runner to verify Depends & postinst.
+          sudo apt-get install -y "$DEB_PATH"
+          test -L /usr/bin/torrentx
+          test -x /usr/bin/torrentx
+          test -f /usr/share/applications/torrentx.desktop
+          test -f /usr/share/icons/hicolor/512x512/apps/torrentx.png
+          sudo apt-get remove -y torrentx
+
       - name: Package Linux release archive
         run: |
           set -euo pipefail
@@ -302,11 +319,13 @@ jobs:
           tar -czf "$OUT_TAR" -C build/linux/x64/release bundle
           ls -lh "$OUT_TAR"
 
-      - name: Upload Linux artifact
+      - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
           name: torrentx-linux-x64
-          path: ${{ runner.temp }}/TorrentX-${{ needs.analyze-and-test.outputs.version }}-linux-x64.tar.gz
+          path: |
+            ${{ runner.temp }}/TorrentX-${{ needs.analyze-and-test.outputs.version }}-linux-x64.tar.gz
+            ${{ runner.temp }}/deb/torrentx_${{ needs.analyze-and-test.outputs.version }}_amd64.deb
           if-no-files-found: error
           retention-days: 30
 
@@ -466,7 +485,7 @@ jobs:
           set -euo pipefail
           cd release-assets
           ls -lh
-          sha256sum TorrentX-* | sort > SHA256SUMS.txt
+          sha256sum TorrentX-* torrentx_*.deb | sort > SHA256SUMS.txt
           cat SHA256SUMS.txt
           VERSION="${{ needs.analyze-and-test.outputs.version }}"
           MACOS_SHA="$(sha256sum "TorrentX-${VERSION}-macos.zip" | awk '{print $1}')"
@@ -482,6 +501,7 @@ jobs:
             release-assets/TorrentX-*.zip
             release-assets/TorrentX-*.tar.gz
             release-assets/TorrentX-*.exe
+            release-assets/torrentx_*.deb
             release-assets/SHA256SUMS.txt
 
   publish-homebrew:
@@ -555,3 +575,99 @@ jobs:
           release-tag: ${{ github.ref_name }}
           installers-regex: '^TorrentX-.*-windows-x64-setup\.exe$'
           token: ${{ secrets.WINGET_TOKEN }}
+
+  publish-apt:
+    name: Publish APT Repository
+    needs: [analyze-and-test, publish-release]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check APT repo token
+        id: check
+        env:
+          APT_REPO_TOKEN: ${{ secrets.APT_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APT_REPO_TOKEN" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping APT publish: secrets.APT_REPO_TOKEN is not configured. See DESKTOP_RELEASE.md."
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download Linux .deb artifact
+        if: ${{ steps.check.outputs.enabled == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: torrentx-linux-x64
+          path: linux-artifacts
+
+      - name: Install APT repository tools
+        if: ${{ steps.check.outputs.enabled == 'true' }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev apt-utils gnupg
+
+      - name: Update APT repository index and push
+        if: ${{ steps.check.outputs.enabled == 'true' }}
+        env:
+          APT_REPO_TOKEN: ${{ secrets.APT_REPO_TOKEN }}
+          APT_REPO: ${{ vars.APT_REPO || 'f71uday/apt-repo' }}
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+          VERSION: ${{ needs.analyze-and-test.outputs.version }}
+        run: |
+          set -euo pipefail
+          DEB_FILE="linux-artifacts/torrentx_${VERSION}_amd64.deb"
+          test -f "$DEB_FILE"
+
+          APT_DIR="$RUNNER_TEMP/apt-repo"
+          rm -rf "$APT_DIR"
+          git clone "https://x-access-token:${APT_REPO_TOKEN}@github.com/${APT_REPO}.git" "$APT_DIR"
+
+          mkdir -p "$APT_DIR/pool/main/t/torrentx" "$APT_DIR/dists/stable/main/binary-amd64"
+          cp -f "$DEB_FILE" "$APT_DIR/pool/main/t/torrentx/"
+          touch "$APT_DIR/.nojekyll"
+
+          cd "$APT_DIR"
+          dpkg-scanpackages --multiversion pool /dev/null > dists/stable/main/binary-amd64/Packages
+          gzip -9 -k -f dists/stable/main/binary-amd64/Packages
+
+          apt-ftparchive \
+            -o APT::FTPArchive::Release::Origin="f71uday" \
+            -o APT::FTPArchive::Release::Label="TorrentX" \
+            -o APT::FTPArchive::Release::Suite="stable" \
+            -o APT::FTPArchive::Release::Codename="stable" \
+            -o APT::FTPArchive::Release::Architectures="amd64" \
+            -o APT::FTPArchive::Release::Components="main" \
+            -o APT::FTPArchive::Release::Description="TorrentX APT Repository" \
+            release dists/stable > dists/stable/Release
+
+          if [ -n "$APT_GPG_PRIVATE_KEY" ]; then
+            export GNUPGHOME="$(mktemp -d)"
+            trap 'rm -rf "$GNUPGHOME"' EXIT
+            printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+            KEY_FPR="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+            GPG_OPTS=(--batch --yes --digest-algo SHA256 -u "$KEY_FPR")
+            if [ -n "$APT_GPG_PASSPHRASE" ]; then
+              GPG_OPTS+=(--pinentry-mode loopback --passphrase "$APT_GPG_PASSPHRASE")
+            fi
+            gpg "${GPG_OPTS[@]}" -abs -o dists/stable/Release.gpg dists/stable/Release
+            gpg "${GPG_OPTS[@]}" --clearsign -o dists/stable/InRelease dists/stable/Release
+            gpg --export "$KEY_FPR" | gpg --dearmor --yes -o torrentx-archive-keyring.gpg
+          else
+            echo "::notice::APT_GPG_PRIVATE_KEY not set — publishing unsigned APT Release metadata."
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "APT repository already up to date for ${VERSION}"
+            exit 0
+          fi
+          git commit -m "Publish torrentx ${VERSION} (amd64)"
+          git push origin HEAD
