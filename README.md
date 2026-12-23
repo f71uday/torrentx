@@ -1,5 +1,7 @@
 # TorrentX
 
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-f71uday-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/f71uday)
+
 A cross-platform Flutter BitTorrent client powered by `libtorrent` 2.1.1 (via `libtorrent_flutter`) with in-app HTTP streaming playback (`media_kit`).
 
 Targets **Android**, **iOS**, **macOS**, **Linux**, and **Windows**.
@@ -8,7 +10,6 @@ Targets **Android**, **iOS**, **macOS**, **Linux**, and **Windows**.
 [![Desktop Release Build](https://github.com/f71uday/torrentx/actions/workflows/desktop-release.yml/badge.svg)](https://github.com/f71uday/torrentx/actions/workflows/desktop-release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/Platforms-Android%20%7C%20iOS%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows-informational)](#install)
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-f71uday-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/f71uday)
 
 ---
 
