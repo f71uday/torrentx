@@ -1,0 +1,428 @@
+name: Desktop Release Build
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Desktop target(s) to build'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - macos
+          - linux
+          - windows
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+  # Match pubspec.lock version of libtorrent_flutter; native binaries are sourced
+  # from SX-Code/libtorrent_flutter v2.0.1 because ayman708-UX v2.0.0 macOS URL 404s.
+  LIBTORRENT_PREBUILT_VERSION: '2.0.0'
+  LIBTORRENT_FLUTTER_SKIP_DOWNLOAD: '1'
+
+  LIBTORRENT_MACOS_ZIP_URL: 'https://github.com/SX-Code/libtorrent_flutter/releases/download/v2.0.1/macos-native-lib.zip'
+  LIBTORRENT_MACOS_ZIP_SHA256: 'e33cf1e7b1b884cf84d5cfeb37f16948b31ef86489a4494a1dbb862bc53333ea'
+  LIBTORRENT_MACOS_DYLIB_SHA256: '1dfc7e3f5da672fdaf33b0dca5a21e0848e67ae0bf422cb0df1f7b8ba11374b5'
+
+  LIBTORRENT_LINUX_ZIP_URL: 'https://github.com/SX-Code/libtorrent_flutter/releases/download/v2.0.1/linux-native-lib-x64.zip'
+  LIBTORRENT_LINUX_ZIP_SHA256: '6c0b5df1df9209c6cef23cea10fd7fe3ae19dbc22fbc0963a8de29ff63675c72'
+  LIBTORRENT_LINUX_SO_SHA256: 'cc25bc159cc172da9ebb8a32451cbd6c591fcbbfb960417d35deb7c7e9ba694a'
+
+  LIBTORRENT_WINDOWS_ZIP_URL: 'https://github.com/SX-Code/libtorrent_flutter/releases/download/v2.0.1/windows-native-lib-x64.zip'
+  LIBTORRENT_WINDOWS_ZIP_SHA256: '3a94e55ef4567462fabe10dc0ad0b2b691cd17eaf2aeae152b47e0e971eca6da'
+  LIBTORRENT_WINDOWS_DLL_SHA256: '7a022f0cc32438114ae2444af5bf4fec1dd125dfb1140c42ade227bbeff4bda8'
+
+jobs:
+  analyze-and-test:
+    name: Analyze & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dart dependencies
+        run: flutter pub get
+
+      - name: Run static analysis
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run unit & widget tests
+        run: flutter test
+
+  build-macos:
+    name: Build macOS (universal dylib)
+    needs: analyze-and-test
+    if: ${{ github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'macos' || inputs.platform == '' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute safe artifact ref
+        id: meta
+        run: |
+          SAFE_REF="$(printf '%s' "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9._-' '-')"
+          echo "safe_ref=$SAFE_REF" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: Enable macOS desktop support
+        run: flutter config --enable-macos-desktop
+
+      - name: Install Dart dependencies
+        run: flutter pub get
+
+      - name: Fetch and verify macOS libtorrent_flutter binary
+        env:
+          CUSTOM_URL: ${{ vars.LIBTORRENT_MACOS_ZIP_URL }}
+          CUSTOM_ZIP_SHA256: ${{ vars.LIBTORRENT_MACOS_ZIP_SHA256 }}
+          CUSTOM_DYLIB_SHA256: ${{ vars.LIBTORRENT_MACOS_DYLIB_SHA256 }}
+        run: |
+          set -euo pipefail
+          URL="${CUSTOM_URL:-$LIBTORRENT_MACOS_ZIP_URL}"
+          EXPECTED_ZIP_SHA="${CUSTOM_ZIP_SHA256:-$LIBTORRENT_MACOS_ZIP_SHA256}"
+          EXPECTED_DYLIB_SHA="${CUSTOM_DYLIB_SHA256:-$LIBTORRENT_MACOS_DYLIB_SHA256}"
+
+          PUB_CACHE_DIR="${PUB_CACHE:-$HOME/.pub-cache}"
+          LTF_DIR="$PUB_CACHE_DIR/hosted/pub.dev/libtorrent_flutter-${LIBTORRENT_PREBUILT_VERSION}"
+          if [ ! -d "$LTF_DIR" ]; then
+            echo "::error::Expected package directory not found: $LTF_DIR (check LIBTORRENT_PREBUILT_VERSION vs pubspec.lock)"
+            exit 1
+          fi
+
+          # Zip contains universal/liblibtorrent_flutter.dylib; podspec expects macos/liblibtorrent_flutter.dylib.
+          MACOS_DIR="$LTF_DIR/macos"
+          DYLIB_PATH="$MACOS_DIR/liblibtorrent_flutter.dylib"
+          ZIP_PATH="$RUNNER_TEMP/macos-native-lib.zip"
+          EXTRACT_DIR="$RUNNER_TEMP/macos-native-lib"
+
+          rm -rf "$EXTRACT_DIR" "$ZIP_PATH"
+          mkdir -p "$EXTRACT_DIR" "$MACOS_DIR"
+          curl -fsSL "$URL" -o "$ZIP_PATH"
+
+          ACTUAL_ZIP_SHA="$(shasum -a 256 "$ZIP_PATH" | awk '{print $1}')"
+          if [ -n "$EXPECTED_ZIP_SHA" ] && [ "$ACTUAL_ZIP_SHA" != "$EXPECTED_ZIP_SHA" ]; then
+            echo "::error::SHA-256 mismatch for macos-native-lib.zip (expected $EXPECTED_ZIP_SHA, got $ACTUAL_ZIP_SHA)"
+            exit 1
+          fi
+
+          unzip -o -q "$ZIP_PATH" -d "$EXTRACT_DIR"
+          test -f "$EXTRACT_DIR/universal/liblibtorrent_flutter.dylib"
+          mv -f "$EXTRACT_DIR/universal/liblibtorrent_flutter.dylib" "$DYLIB_PATH"
+          rm -rf "$EXTRACT_DIR" "$ZIP_PATH"
+
+          ACTUAL_DYLIB_SHA="$(shasum -a 256 "$DYLIB_PATH" | awk '{print $1}')"
+          if [ -n "$EXPECTED_DYLIB_SHA" ] && [ "$ACTUAL_DYLIB_SHA" != "$EXPECTED_DYLIB_SHA" ]; then
+            echo "::error::SHA-256 mismatch for liblibtorrent_flutter.dylib (expected $EXPECTED_DYLIB_SHA, got $ACTUAL_DYLIB_SHA)"
+            exit 1
+          fi
+
+          echo "Verified $DYLIB_PATH (zip_sha256=$ACTUAL_ZIP_SHA, dylib_sha256=$ACTUAL_DYLIB_SHA)"
+
+      - name: Build macOS release app
+        run: |
+          set -euo pipefail
+          flutter build macos --release
+          APP_PATH="build/macos/Build/Products/Release/torrentx.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "::error::Expected macOS app bundle not found at $APP_PATH"
+            ls -la "build/macos/Build/Products/Release/" || true
+            exit 1
+          fi
+          find "$APP_PATH" -name "liblibtorrent_flutter.dylib" | grep -q . || {
+            echo "::error::liblibtorrent_flutter.dylib was not bundled into $APP_PATH"
+            exit 1
+          }
+          echo "Verified bundled liblibtorrent_flutter.dylib inside $APP_PATH"
+
+      - name: Package macOS .app archive (preserving symlinks)
+        run: |
+          set -euo pipefail
+          APP_PATH="build/macos/Build/Products/Release/torrentx.app"
+          OUT_ZIP="$RUNNER_TEMP/torrentx-macos-${{ steps.meta.outputs.safe_ref }}.zip"
+          rm -f "$OUT_ZIP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$OUT_ZIP"
+          ls -lh "$OUT_ZIP"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: torrentx-macos-${{ steps.meta.outputs.safe_ref }}
+          path: ${{ runner.temp }}/torrentx-macos-${{ steps.meta.outputs.safe_ref }}.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  build-linux:
+    name: Build Linux (x64)
+    needs: analyze-and-test
+    if: ${{ github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'linux' || inputs.platform == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute safe artifact ref
+        id: meta
+        run: |
+          SAFE_REF="$(printf '%s' "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9._-' '-')"
+          echo "safe_ref=$SAFE_REF" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libgtk-3-dev \
+            liblzma-dev \
+            libstdc++-12-dev \
+            libmpv-dev \
+            mpv \
+            libepoxy-dev \
+            libasound2-dev \
+            libnotify-dev
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: Enable Linux desktop support
+        run: flutter config --enable-linux-desktop
+
+      - name: Install Dart dependencies
+        run: flutter pub get
+
+      - name: Fetch and verify Linux x64 libtorrent_flutter binary
+        env:
+          CUSTOM_URL: ${{ vars.LIBTORRENT_LINUX_ZIP_URL }}
+          CUSTOM_ZIP_SHA256: ${{ vars.LIBTORRENT_LINUX_ZIP_SHA256 }}
+          CUSTOM_SO_SHA256: ${{ vars.LIBTORRENT_LINUX_SO_SHA256 }}
+        run: |
+          set -euo pipefail
+          URL="${CUSTOM_URL:-$LIBTORRENT_LINUX_ZIP_URL}"
+          EXPECTED_ZIP_SHA="${CUSTOM_ZIP_SHA256:-$LIBTORRENT_LINUX_ZIP_SHA256}"
+          EXPECTED_SO_SHA="${CUSTOM_SO_SHA256:-$LIBTORRENT_LINUX_SO_SHA256}"
+
+          PUB_CACHE_DIR="${PUB_CACHE:-$HOME/.pub-cache}"
+          LTF_DIR="$PUB_CACHE_DIR/hosted/pub.dev/libtorrent_flutter-${LIBTORRENT_PREBUILT_VERSION}"
+          if [ ! -d "$LTF_DIR" ]; then
+            echo "::error::Expected package directory not found: $LTF_DIR (check LIBTORRENT_PREBUILT_VERSION vs pubspec.lock)"
+            exit 1
+          fi
+
+          # Zip contains liblibtorrent_flutter.so at root; linux/CMakeLists.txt expects
+          # prebuilt/linux/x64/liblibtorrent_flutter.so (skips download when present).
+          DEST="$LTF_DIR/prebuilt/linux/x64"
+          SO_PATH="$DEST/liblibtorrent_flutter.so"
+          ZIP_PATH="$RUNNER_TEMP/linux-native-lib-x64.zip"
+
+          rm -f "$ZIP_PATH"
+          mkdir -p "$DEST"
+          curl -fsSL "$URL" -o "$ZIP_PATH"
+
+          ACTUAL_ZIP_SHA="$(sha256sum "$ZIP_PATH" | awk '{print $1}')"
+          if [ -n "$EXPECTED_ZIP_SHA" ] && [ "$ACTUAL_ZIP_SHA" != "$EXPECTED_ZIP_SHA" ]; then
+            echo "::error::SHA-256 mismatch for linux-native-lib-x64.zip (expected $EXPECTED_ZIP_SHA, got $ACTUAL_ZIP_SHA)"
+            exit 1
+          fi
+
+          unzip -o -q "$ZIP_PATH" -d "$DEST"
+          rm -f "$ZIP_PATH"
+          test -f "$SO_PATH"
+
+          ACTUAL_SO_SHA="$(sha256sum "$SO_PATH" | awk '{print $1}')"
+          if [ -n "$EXPECTED_SO_SHA" ] && [ "$ACTUAL_SO_SHA" != "$EXPECTED_SO_SHA" ]; then
+            echo "::error::SHA-256 mismatch for liblibtorrent_flutter.so (expected $EXPECTED_SO_SHA, got $ACTUAL_SO_SHA)"
+            exit 1
+          fi
+
+          echo "Verified $SO_PATH (zip_sha256=$ACTUAL_ZIP_SHA, so_sha256=$ACTUAL_SO_SHA)"
+
+      - name: Build Linux release bundle
+        run: |
+          set -euo pipefail
+          flutter build linux --release
+          BUNDLE_DIR="build/linux/x64/release/bundle"
+          test -x "$BUNDLE_DIR/torrentx"
+          test -f "$BUNDLE_DIR/lib/liblibtorrent_flutter.so"
+          ls -lh "$BUNDLE_DIR/lib/"
+
+      - name: Package Linux release archive
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="build/linux/x64/release/bundle"
+          if [ -f "linux/packaging/torrentx.desktop" ]; then
+            cp "linux/packaging/torrentx.desktop" "$BUNDLE_DIR/torrentx.desktop"
+          fi
+          if [ -f "linux/packaging/torrentx.png" ]; then
+            cp "linux/packaging/torrentx.png" "$BUNDLE_DIR/torrentx.png"
+          fi
+          OUT_TAR="$RUNNER_TEMP/torrentx-linux-x64-${{ steps.meta.outputs.safe_ref }}.tar.gz"
+          rm -f "$OUT_TAR"
+          tar -czf "$OUT_TAR" -C build/linux/x64/release bundle
+          ls -lh "$OUT_TAR"
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: torrentx-linux-x64-${{ steps.meta.outputs.safe_ref }}
+          path: ${{ runner.temp }}/torrentx-linux-x64-${{ steps.meta.outputs.safe_ref }}.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+  build-windows:
+    name: Build Windows (x64)
+    needs: analyze-and-test
+    if: ${{ github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'windows' || inputs.platform == '' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute safe artifact ref
+        id: meta
+        shell: pwsh
+        run: |
+          $safeRef = ($env:GITHUB_REF_NAME -replace '[^A-Za-z0-9._-]', '-')
+          "safe_ref=$safeRef" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: Enable Windows desktop support
+        run: flutter config --enable-windows-desktop
+
+      - name: Install Dart dependencies
+        run: flutter pub get
+
+      - name: Fetch and verify Windows x64 libtorrent_flutter binary
+        shell: pwsh
+        env:
+          CUSTOM_URL: ${{ vars.LIBTORRENT_WINDOWS_ZIP_URL }}
+          CUSTOM_ZIP_SHA256: ${{ vars.LIBTORRENT_WINDOWS_ZIP_SHA256 }}
+          CUSTOM_DLL_SHA256: ${{ vars.LIBTORRENT_WINDOWS_DLL_SHA256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = if ($env:CUSTOM_URL) { $env:CUSTOM_URL } else { $env:LIBTORRENT_WINDOWS_ZIP_URL }
+          $expectedZipSha = if ($env:CUSTOM_ZIP_SHA256) { $env:CUSTOM_ZIP_SHA256.ToLowerInvariant() } else { $env:LIBTORRENT_WINDOWS_ZIP_SHA256.ToLowerInvariant() }
+          $expectedDllSha = if ($env:CUSTOM_DLL_SHA256) { $env:CUSTOM_DLL_SHA256.ToLowerInvariant() } else { $env:LIBTORRENT_WINDOWS_DLL_SHA256.ToLowerInvariant() }
+
+          $pubCacheDir = if ($env:PUB_CACHE) { $env:PUB_CACHE } else { Join-Path $env:LOCALAPPDATA 'Pub\Cache' }
+          $ltfDir = Join-Path $pubCacheDir "hosted\pub.dev\libtorrent_flutter-$($env:LIBTORRENT_PREBUILT_VERSION)"
+          if (-not (Test-Path -Path $ltfDir -PathType Container)) {
+            Write-Error "Expected package directory not found: $ltfDir (check LIBTORRENT_PREBUILT_VERSION vs pubspec.lock)"
+            exit 1
+          }
+
+          # Zip contains libtorrent_flutter.dll at root; windows/CMakeLists.txt expects
+          # prebuilt/windows/x64/libtorrent_flutter.dll (skips download when present).
+          $dest = Join-Path $ltfDir 'prebuilt\windows\x64'
+          $dllPath = Join-Path $dest 'libtorrent_flutter.dll'
+          $zipPath = Join-Path $env:RUNNER_TEMP 'windows-native-lib-x64.zip'
+
+          if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          curl.exe -fsSL "$url" -o "$zipPath"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Failed to download $url (exit code $LASTEXITCODE)"
+            exit 1
+          }
+
+          $actualZipSha = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
+          if ($expectedZipSha -and $actualZipSha -ne $expectedZipSha) {
+            Write-Error "SHA-256 mismatch for windows-native-lib-x64.zip (expected $expectedZipSha, got $actualZipSha)"
+            exit 1
+          }
+
+          Expand-Archive -Path $zipPath -DestinationPath $dest -Force
+          Remove-Item -Force $zipPath
+
+          if (-not (Test-Path -Path $dllPath -PathType Leaf)) {
+            Write-Error "Expected DLL not found after extraction: $dllPath"
+            exit 1
+          }
+
+          $actualDllSha = (Get-FileHash -Algorithm SHA256 -Path $dllPath).Hash.ToLowerInvariant()
+          if ($expectedDllSha -and $actualDllSha -ne $expectedDllSha) {
+            Write-Error "SHA-256 mismatch for libtorrent_flutter.dll (expected $expectedDllSha, got $actualDllSha)"
+            exit 1
+          }
+
+          Write-Host "Verified $dllPath (zip_sha256=$actualZipSha, dll_sha256=$actualDllSha)"
+
+      - name: Build Windows release bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $releaseDir = 'build\windows\x64\runner\Release'
+          $exePath = Join-Path $releaseDir 'torrentx.exe'
+          $dllPath = Join-Path $releaseDir 'libtorrent_flutter.dll'
+          if (-not (Test-Path -Path $exePath -PathType Leaf)) {
+            Write-Error "Expected executable not found at $exePath"
+            exit 1
+          }
+          if (-not (Test-Path -Path $dllPath -PathType Leaf)) {
+            Write-Error "libtorrent_flutter.dll was not bundled into $releaseDir"
+            exit 1
+          }
+          Get-ChildItem -Path $releaseDir | Select-Object Name, Length
+
+      - name: Package Windows release archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outZip = Join-Path $env:RUNNER_TEMP "torrentx-windows-x64-${{ steps.meta.outputs.safe_ref }}.zip"
+          if (Test-Path $outZip) { Remove-Item -Force $outZip }
+          Compress-Archive -Path 'build\windows\x64\runner\Release\*' -DestinationPath $outZip -CompressionLevel Optimal -Force
+          Get-Item -Path $outZip | Select-Object FullName, Length
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: torrentx-windows-x64-${{ steps.meta.outputs.safe_ref }}
+          path: ${{ runner.temp }}\torrentx-windows-x64-${{ steps.meta.outputs.safe_ref }}.zip
+          if-no-files-found: error
+          retention-days: 30
