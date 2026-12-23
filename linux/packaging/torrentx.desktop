@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=TorrentX
+Comment=A full-featured Flutter torrent client powered by libtorrent
+Exec=torrentx %U
+Icon=torrentx
+Terminal=false
+StartupNotify=true
+StartupWMClass=com.torrentx.torrentx
+Categories=Network;FileTransfer;P2P;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
+Keywords=torrent;magnet;bittorrent;p2p;download;
