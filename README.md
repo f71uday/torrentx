@@ -8,6 +8,7 @@ Targets **Android**, **iOS**, **macOS**, **Linux**, and **Windows**.
 [![Desktop Release Build](https://github.com/f71uday/torrentx/actions/workflows/desktop-release.yml/badge.svg)](https://github.com/f71uday/torrentx/actions/workflows/desktop-release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/Platforms-Android%20%7C%20iOS%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows-informational)](#install)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-f71uday-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/f71uday)
 
 ---
 
@@ -118,6 +119,14 @@ test/          # Unit & widget tests
 ## Contributing
 
 Contributions are welcome! Please open an issue before starting non-trivial changes and read [CONTRIBUTING.md](CONTRIBUTING.md) (and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)) before opening a pull request. AI-assisted contributors should also review [AGENTS.md](AGENTS.md).
+
+---
+
+## Support
+
+If TorrentX saves you time or you’d like to help cover code-signing certificates and ongoing development:
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-f71uday-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/f71uday)
 
 ---
 
