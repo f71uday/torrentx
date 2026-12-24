@@ -1,6 +1,6 @@
 # Desktop Release & Publishing Guide
 
-TorrentX desktop releases (macOS, Linux, and Windows) are built and published by [desktop-release.yml](.github/workflows/desktop-release.yml).
+TorrentX releases (Android, macOS, Linux, and Windows) are built and published by the unified [release.yml](.github/workflows/release.yml) workflow.
 
 Pushing a version tag (`v*`, e.g. `v1.0.2`) automatically:
 1. Runs `flutter analyze --no-fatal-infos` and `flutter test`.

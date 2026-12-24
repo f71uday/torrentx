@@ -1,6 +1,6 @@
 # Google Play Test Release Pipeline
 
-This repository uses [`.github/workflows/play-store-internal.yml`](.github/workflows/play-store-internal.yml) to analyze, test, build, sign, and upload `app-release.aab` (`arm64-v8a`) to Google Play's testing track (**Internal** by default; **Alpha** / **Beta** selectable on manual runs).
+This repository uses the unified [`.github/workflows/release.yml`](.github/workflows/release.yml) workflow to analyze, test, build, sign, upload `TorrentX-<version>-android-arm64.apk` to GitHub Releases, and upload `app-release.aab` (`arm64-v8a`) to Google Play's testing track (**Internal** by default; **Alpha** / **Beta** selectable on manual runs).
 
 ---
 
