@@ -73,7 +73,7 @@ jobs:
 
       - name: Install Android SDK components
         run: |
-          sdkmanager --licenses <<< "$(yes)" > /dev/null || true
+          { yes || true; } | sdkmanager --licenses > /dev/null || true
           sdkmanager "platform-tools" "platforms;android-36" "platforms;android-35" "build-tools;36.0.0"
 
       - name: Install Dart dependencies
