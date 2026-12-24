@@ -1,4 +1,4 @@
-name: Desktop Release Build
+name: Release Build & Publish
 
 on:
   push:
@@ -7,18 +7,41 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: 'Desktop target(s) to build'
+        description: 'Target platform(s) to build'
         required: false
         default: 'all'
         type: choice
         options:
           - all
+          - android
           - macos
           - linux
           - windows
+      track:
+        description: 'Google Play testing track (Android)'
+        required: false
+        default: 'internal'
+        type: choice
+        options:
+          - internal
+          - alpha
+          - beta
+      status:
+        description: 'Release status on Google Play Console'
+        required: false
+        default: 'completed'
+        type: choice
+        options:
+          - completed
+          - draft
+      dry_run:
+        description: 'Build & upload artifacts only (skip Google Play upload)'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
-  group: desktop-release-${{ github.ref }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -26,10 +49,16 @@ permissions:
 
 env:
   FLUTTER_VERSION: '3.50.1'
+  JAVA_VERSION: '17'
+  ANDROID_PACKAGE_NAME: 'com.torrentx.torrentx'
   # Match pubspec.lock version of libtorrent_flutter; native binaries are sourced
   # from SX-Code/libtorrent_flutter v2.0.1 because ayman708-UX v2.0.0 macOS URL 404s.
   LIBTORRENT_PREBUILT_VERSION: '2.0.0'
   LIBTORRENT_FLUTTER_SKIP_DOWNLOAD: '1'
+  ORG_GRADLE_PROJECT_libtorrentFlutterSkipDownload: 'true'
+
+  LIBTORRENT_ANDROID_ZIP_URL: 'https://github.com/SX-Code/libtorrent_flutter/releases/download/v2.0.1/android-native-lib-arm64-v8a.zip'
+  LIBTORRENT_ANDROID_SO_SHA256: '5fa0d0eb8d2906a0ff0042c885dee38dff837f6b9be190a9096dd6e2f1a8d2d6'
 
   LIBTORRENT_MACOS_ZIP_URL: 'https://github.com/SX-Code/libtorrent_flutter/releases/download/v2.0.1/macos-native-lib.zip'
   LIBTORRENT_MACOS_ZIP_SHA256: 'e33cf1e7b1b884cf84d5cfeb37f16948b31ef86489a4494a1dbb862bc53333ea'
@@ -62,7 +91,8 @@ jobs:
           set -euo pipefail
           SAFE_REF="$(printf '%s' "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9._-' '-')"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
+            RAW_VERSION="${GITHUB_REF_NAME#v}"
+            VERSION="${RAW_VERSION%%+*}"
           else
             VERSION="$(awk '/^version:/ {print $2; exit}' pubspec.yaml | cut -d'+' -f1)"
           fi
@@ -85,6 +115,132 @@ jobs:
 
       - name: Run unit & widget tests
         run: flutter test
+
+  build-android:
+    name: Build Android (arm64-v8a APK & AAB)
+    needs: analyze-and-test
+    if: ${{ github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'android' || inputs.platform == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK components
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          { yes || true; } | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "platforms;android-35" "build-tools;36.0.0"
+
+      - name: Install Dart dependencies
+        run: flutter pub get
+
+      - name: Fetch and verify arm64-v8a libtorrent_flutter binary
+        env:
+          CUSTOM_URL: ${{ vars.LIBTORRENT_PREBUILT_URL }}
+          CUSTOM_SHA256: ${{ vars.LIBTORRENT_SO_SHA256 }}
+        run: |
+          set -euo pipefail
+          URL="${CUSTOM_URL:-$LIBTORRENT_ANDROID_ZIP_URL}"
+          EXPECTED_SHA="${CUSTOM_SHA256:-$LIBTORRENT_ANDROID_SO_SHA256}"
+          PUB_CACHE_DIR="${PUB_CACHE:-$HOME/.pub-cache}"
+          DEST="$PUB_CACHE_DIR/hosted/pub.dev/libtorrent_flutter-${LIBTORRENT_PREBUILT_VERSION}/prebuilt/android/arm64-v8a"
+          mkdir -p "$DEST"
+          ZIP_PATH="$RUNNER_TEMP/android-native-lib-arm64-v8a.zip"
+          curl -fsSL "$URL" -o "$ZIP_PATH"
+          unzip -o -q "$ZIP_PATH" -d "$DEST"
+          rm -f "$ZIP_PATH"
+          SO_PATH="$DEST/liblibtorrent_flutter.so"
+          test -f "$SO_PATH"
+          ACTUAL_SHA="$(sha256sum "$SO_PATH" | awk '{print $1}')"
+          if [ -n "$EXPECTED_SHA" ] && [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::SHA-256 mismatch for liblibtorrent_flutter.so (expected $EXPECTED_SHA, got $ACTUAL_SHA)"
+            exit 1
+          fi
+          echo "Verified liblibtorrent_flutter.so (sha256=$ACTUAL_SHA)"
+
+      - name: Configure release signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_PASS" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::Missing one or more signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD, ANDROID_KEY_ALIAS)."
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/upload-keystore.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          {
+            echo "storePassword=$KEYSTORE_PASS"
+            echo "keyPassword=$KEY_PASS"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "storeFile=$KEYSTORE_PATH"
+          } > android/key.properties
+          chmod 600 android/key.properties
+
+      - name: Build signed release App Bundle (.aab)
+        run: |
+          set -euo pipefail
+          flutter build appbundle --release --target-platform android-arm64
+          AAB="build/app/outputs/bundle/release/app-release.aab"
+          test -f "$AAB"
+          unzip -l "$AAB" | grep -q "BUNDLE-METADATA/com.android.tools.build.debugsymbols/arm64-v8a/liblibtorrent_flutter.so.sym"
+          jarsigner -verify "$AAB" | grep -q "jar verified"
+          ls -lh "$AAB"
+
+      - name: Build signed release APK (.apk)
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.analyze-and-test.outputs.version }}"
+          flutter build apk --release --target-platform android-arm64
+          APK_SRC="build/app/outputs/flutter-apk/app-release.apk"
+          APK_OUT="$RUNNER_TEMP/TorrentX-${VERSION}-android-arm64.apk"
+          test -f "$APK_SRC"
+          unzip -l "$APK_SRC" | grep -q "lib/arm64-v8a/liblibtorrent_flutter.so"
+          cp "$APK_SRC" "$APK_OUT"
+          ls -lh "$APK_OUT"
+
+      - name: Upload Android APK artifact (for GitHub Release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: torrentx-android-apk
+          path: ${{ runner.temp }}/TorrentX-${{ needs.analyze-and-test.outputs.version }}-android-arm64.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Android AAB artifact (for Google Play)
+        uses: actions/upload-artifact@v4
+        with:
+          name: torrentx-android-aab
+          path: build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Clean up temporary signing files
+        if: always()
+        run: rm -f android/key.properties "$RUNNER_TEMP/upload-keystore.jks"
 
   build-macos:
     name: Build macOS (universal dylib)
@@ -461,9 +617,48 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  publish-play-store:
+    name: Publish to Google Play
+    needs: [analyze-and-test, build-android]
+    if: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'android' || inputs.platform == ''))) && inputs.dry_run != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download Android AAB artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: torrentx-android-aab
+          path: play-assets
+
+      - name: Write Play Store service account JSON
+        env:
+          SA_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SA_JSON" ]; then
+            echo "::error::Missing PLAY_STORE_SERVICE_ACCOUNT_JSON secret. Add it in repo Settings → Secrets and variables → Actions, or re-run with dry_run=true."
+            exit 1
+          fi
+          printf '%s' "$SA_JSON" > "$RUNNER_TEMP/play-service-account.json"
+          chmod 600 "$RUNNER_TEMP/play-service-account.json"
+
+      - name: Upload AAB to Google Play test track
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJson: ${{ runner.temp }}/play-service-account.json
+          packageName: ${{ env.ANDROID_PACKAGE_NAME }}
+          releaseFiles: play-assets/app-release.aab
+          track: ${{ inputs.track || 'internal' }}
+          status: ${{ inputs.status || 'completed' }}
+
+      - name: Clean up temporary service account JSON
+        if: always()
+        run: rm -f "$RUNNER_TEMP/play-service-account.json"
+
   publish-release:
     name: Publish GitHub Release
-    needs: [analyze-and-test, build-macos, build-linux, build-windows]
+    needs: [analyze-and-test, build-android, build-macos, build-linux, build-windows]
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -473,11 +668,29 @@ jobs:
       macos_sha256: ${{ steps.checksums.outputs.macos_sha256 }}
 
     steps:
-      - name: Download built desktop artifacts
+      - name: Download Android APK artifact
         uses: actions/download-artifact@v4
         with:
+          name: torrentx-android-apk
           path: release-assets
-          merge-multiple: true
+
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: torrentx-macos
+          path: release-assets
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: torrentx-linux-x64
+          path: release-assets
+
+      - name: Download Windows installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: torrentx-windows-x64
+          path: release-assets
 
       - name: Generate SHA256SUMS.txt
         id: checksums
@@ -498,6 +711,7 @@ jobs:
           name: TorrentX ${{ github.ref_name }}
           generate_release_notes: true
           files: |
+            release-assets/TorrentX-*.apk
             release-assets/TorrentX-*.zip
             release-assets/TorrentX-*.tar.gz
             release-assets/TorrentX-*.exe

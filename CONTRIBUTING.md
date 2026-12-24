@@ -98,7 +98,7 @@ If you cannot compile a platform locally (e.g., building Windows/Linux from macO
 - **No secrets in git:** Never commit keystores (`.jks`, `.keystore`), `android/key.properties`, service-account JSONs, or PATs.
 - **No unsolicited dependency major bumps:** Discuss major upgrades (especially `libtorrent_flutter`, `media_kit`, or `flutter_local_notifications`) in an issue first.
 - **Licensing:** TorrentX app code is MIT-licensed, while `libtorrent_flutter` is **GPL-3.0**. By submitting a contribution, you agree to license your original code under the project's [MIT License](LICENSE).
-- **Do not modify release workflows casually:** Pushing `v*` tags triggers **both** `desktop-release.yml` and `play-store-internal.yml`.
+- **Do not modify release workflows casually:** Pushing `v*` tags triggers the unified `.github/workflows/release.yml` pipeline (Android Play Store + APK, macOS/Homebrew, Linux `.deb`/APT, and Windows/Winget).
 
 ---
 

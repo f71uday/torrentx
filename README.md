@@ -7,7 +7,7 @@ A cross-platform Flutter BitTorrent client powered by `libtorrent` 2.1.1 (via `l
 Targets **Android**, **iOS**, **macOS**, **Linux**, and **Windows**.
 
 [![Latest Release](https://img.shields.io/github/v/release/f71uday/torrentx?sort=semver)](https://github.com/f71uday/torrentx/releases/latest)
-[![Desktop Release Build](https://github.com/f71uday/torrentx/actions/workflows/desktop-release.yml/badge.svg)](https://github.com/f71uday/torrentx/actions/workflows/desktop-release.yml)
+[![Release Build & Publish](https://github.com/f71uday/torrentx/actions/workflows/release.yml/badge.svg)](https://github.com/f71uday/torrentx/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/Platforms-Android%20%7C%20iOS%20%7C%20macOS%20%7C%20Linux%20%7C%20Windows-informational)](#install)
 

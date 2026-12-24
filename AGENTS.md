@@ -26,8 +26,7 @@ Targets: **Android**, **iOS**, **macOS**, **Linux (x64)**, and **Windows (x64)**
 - `macos/` — macOS runner, sandbox entitlements, `macos/packaging/homebrew/torrentx.rb`
 - `windows/` — Win32 runner, `app_icon.ico`, `windows/packaging/torrentx.iss`, starter Winget manifests
 - `android/`, `ios/` — mobile runners
-- `.github/workflows/desktop-release.yml` — macOS/Linux/Windows build, `.deb`, Inno Setup, GitHub Release, Homebrew, Winget, APT publishing
-- `.github/workflows/play-store-internal.yml` — Android Play Store AAB release pipeline
+- `.github/workflows/release.yml` — unified Android (`.apk` + Play Store `.aab`), macOS, Linux (`.deb` + `.tar.gz`), and Windows (Inno Setup `.exe`) build & publishing pipeline (GitHub Release, Google Play, Homebrew, Winget, APT)
 
 ## Standard Verification Commands
 
@@ -45,7 +44,7 @@ When touching CI workflows, packaging scripts, or manifests:
 
 ```bash
 # Validate YAML
-ruby -ryaml -e 'YAML.load_file(".github/workflows/desktop-release.yml")'
+ruby -ryaml -e 'YAML.load_file(".github/workflows/release.yml")'
 
 # Validate shell scripts
 bash -n linux/packaging/build-deb.sh
@@ -82,7 +81,7 @@ ruby -c macos/packaging/homebrew/torrentx.rb
 
 6. **Linux `.deb` packaging & artifacts:**
    - `linux/packaging/build-deb.sh` packages `/opt/torrentx/` (preserving `$ORIGIN/lib` RPATH) + `/usr/bin/torrentx` symlink + `.desktop` + 512×512 icon.
-   - In `desktop-release.yml`, write the `.deb` directly to `$RUNNER_TEMP/` (same directory as the `.tar.gz`) so `upload-artifact@v4` keeps a flat archive root (avoiding nested `deb/` subfolders that break `publish-release` / `publish-apt`).
+   - In `release.yml`, write the `.deb` directly to `$RUNNER_TEMP/` (same directory as the `.tar.gz`) so `upload-artifact@v4` keeps a flat archive root (avoiding nested `deb/` subfolders that break `publish-release` / `publish-apt`).
    - Linux build requires `libepoxy-dev`, `libmpv-dev`, `mpv`, `libasound2-dev`, `libnotify-dev`, `libgtk-3-dev`, `liblzma-dev`.
 
 7. **macOS sandbox & CI:**
@@ -94,7 +93,7 @@ ruby -c macos/packaging/homebrew/torrentx.rb
    - Never hardcode third-party torrent search indexers.
    - Never add `MANAGE_EXTERNAL_STORAGE` or `REQUEST_INSTALL_PACKAGES` on Android.
    - Never commit keystores, `android/key.properties`, service-account JSONs, or tokens/PATs.
-   - Never push `v*` tags without explicit user approval — `v*` tags trigger **both** `desktop-release.yml` and `play-store-internal.yml`.
+   - Never push `v*` tags without explicit user approval — `v*` tags trigger the unified `release.yml` pipeline across **all 4 platforms** (including Google Play upload).
 
 ## Conventions & Workflow
 
