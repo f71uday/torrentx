@@ -65,7 +65,7 @@ class TorrentEngine extends ChangeNotifier {
         savePath = fallbackPath;
       } else if (!await StoragePaths.isDirectoryWritable(savePath)) {
         _reportError(
-          'No write access to "$savePath". Using the default app folder instead.',
+          'No write access to "$savePath". Using the default folder instead.',
         );
         savePath = fallbackPath;
       }
