@@ -619,8 +619,19 @@ jobs:
 
   publish-play-store:
     name: Publish to Google Play
-    needs: [analyze-and-test, build-android]
-    if: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'android' || inputs.platform == ''))) && inputs.dry_run != true }}
+    needs: [analyze-and-test, build-android, publish-release]
+    if: >-
+      ${{
+        always() &&
+        !cancelled() &&
+        inputs.dry_run != true && (
+          (startsWith(github.ref, 'refs/tags/v') && needs.publish-release.result == 'success') ||
+          (github.event_name == 'workflow_dispatch' &&
+            (inputs.platform == 'all' || inputs.platform == 'android' || inputs.platform == '') &&
+            needs.analyze-and-test.result == 'success' &&
+            needs.build-android.result == 'success')
+        )
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
