@@ -27,18 +27,35 @@ class StoragePaths {
   /// permissions such as `MANAGE_EXTERNAL_STORAGE` required for Google Play).
   static Future<bool> ensureWritableFolder(String path) =>
       isDirectoryWritable(path);
+  /// System Downloads folder path on Android (`Download`).
+  static const String androidPublicDownloadsPath = '/storage/emulated/0/Download';
+
+  /// Returns the platform's system Downloads folder directly (not an
+  /// app-specific subfolder). Falls back to app-accessible storage if the
+  /// system Downloads directory is unavailable or not writable (for example on
+  /// Android devices where Scoped Storage blocks direct writes).
   static Future<String> defaultDownloadPath() async {
     final sep = Platform.pathSeparator;
     try {
       if (Platform.isMacOS || Platform.isLinux || Platform.isWindows) {
         final downloads = await getDownloadsDirectory();
         if (downloads != null) {
-          final dir = Directory('${downloads.path}${sep}TorrentX');
-          if (!await dir.exists()) await dir.create(recursive: true);
-          return dir.path;
+          if (!await downloads.exists()) {
+            await downloads.create(recursive: true);
+          }
+          // On sandboxed macOS builds, path_provider returns the container
+          // symlink (~/Library/Containers/.../Data/Downloads -> ~/Downloads).
+          try {
+            return await downloads.resolveSymbolicLinks();
+          } catch (_) {
+            return downloads.path;
+          }
         }
       }
       if (Platform.isAndroid) {
+        if (await isDirectoryWritable(androidPublicDownloadsPath)) {
+          return androidPublicDownloadsPath;
+        }
         final ext = await getExternalStorageDirectory();
         if (ext != null) {
           final dir = Directory('${ext.path}${sep}Downloads');
@@ -47,9 +64,8 @@ class StoragePaths {
         }
       }
       final docs = await getApplicationDocumentsDirectory();
-      final dir = Directory('${docs.path}${sep}TorrentX');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      return dir.path;
+      if (!await docs.exists()) await docs.create(recursive: true);
+      return docs.path;
     } catch (_) {
       final dir = Directory('${Directory.systemTemp.path}${sep}TorrentX');
       if (!await dir.exists()) await dir.create(recursive: true);
